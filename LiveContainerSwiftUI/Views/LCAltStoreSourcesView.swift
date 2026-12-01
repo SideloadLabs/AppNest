@@ -155,8 +155,15 @@ final class AltStoreSourcesViewModel: ObservableObject {
     private let defaultsKey = "LCAltStoreSourceURLs"
 
     private let cacheDirectoryName = "AltStoreSourceCache"
+    private var hasLoadedSources = false
     
     init() {
+        loadSourcesIfNeeded()
+    }
+    
+    func loadSourcesIfNeeded() {
+        guard !hasLoadedSources else { return }
+        hasLoadedSources = true
         loadStoredSources()
         Task {
             await refreshAllSources()

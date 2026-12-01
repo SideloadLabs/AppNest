@@ -10,6 +10,7 @@ tools/
 xcuserdata
 Resources/Frameworks/OpenSSL.framework
 apps_nightly.json
+Dependencies/OpenSSL.xcframework
 lc-resources/
 
 # Local SDKs and docs

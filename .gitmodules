@@ -1,8 +1,4 @@
-[submodule "OpenSSL"]
-	path = OpenSSL
-	url = https://github.com/krzyzanowskim/OpenSSL
-    branch = main
 [submodule "litehook"]
 	path = litehook
 	url = https://github.com/M0d-4/litehook.git
-    branch = main
+	branch = main

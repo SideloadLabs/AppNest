@@ -5,7 +5,7 @@
 //  Created by Duy Tran on 29/4/26.
 //
 
-#import "../MultitaskSupport/LCMultitaskXPCService.h"
+#import "../LiveContainerSwiftUI/MultitaskSupport/LCMultitaskXPCService.h"
 
 @interface LiveProcessHandler : NSObject<NSExtensionRequestHandling>
 @property(nonatomic) NSXPCConnection* connection;

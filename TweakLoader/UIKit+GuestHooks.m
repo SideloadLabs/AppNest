@@ -6,7 +6,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
 #import "../LiveProcess/LiveProcessHandler.h"
-#import "../MultitaskSupport/UIKitPrivate+MultitaskSupport.h"
+#import "../LiveContainerSwiftUI/MultitaskSupport/UIKitPrivate+MultitaskSupport.h"
 
 extern void _objc_msgForward(void);
 @interface LCLandscapeLetterboxHelper : NSObject
