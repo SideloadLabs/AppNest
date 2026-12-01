@@ -71,19 +71,27 @@ int LiveProcessMain(int argc, char *argv[]) {
     NSString *customPayloadDylib = appInfo[@"customPayloadDylib"];
     if(customPayloadDylib) {
         void *handle = dlopen(customPayloadDylib.fileSystemRepresentation, RTLD_LAZY);
-        NSCAssert(appInfo, @"Failed to load custom payload dylib at path: %@", customPayloadDylib);
-
+        NSCAssert(handle != NULL, @"Failed to load custom payload dylib at path: %@ (%s)", customPayloadDylib, dlerror() ?: "unknown error");
+        
         NSString *customPayloadEntry = appInfo[@"customPayloadEntry"];
         NSCAssert(customPayloadEntry, @"Missing customPayloadEntry");
         int (*payloadEntry)(int, char **, char **, char **) = dlsym(handle, customPayloadEntry.UTF8String);
+        NSCAssert(payloadEntry != NULL, @"Missing custom payload entry %@: %s", customPayloadEntry, dlerror() ?: "unknown error");
         return payloadEntry(argc, argv, _envp, _apple);
     }
-
+    
     NSLog(@"Retrieved app info: %@", appInfo);
     // Set LiveContainer's home path
-    setenv("LP_HOME_PATH", getenv("HOME"), 1);
+    const char *lpHome = getenv("HOME");
+    if(lpHome) setenv("LP_HOME_PATH", lpHome, 1);
     const char *overrideHomePath = [appInfo[@"lcHomePath"] fileSystemRepresentation];
     if(overrideHomePath) setenv("LC_HOME_PATH", overrideHomePath, 1);
+    if([appInfo[@"debugMode"] boolValue]) {
+        setenv("LC_DEBUG_MODE", "1", 1);
+    }
+    if([appInfo[@"debugStudioHosted"] boolValue]) {
+        setenv("LC_DEBUG_STUDIO_HOSTED", "1", 1);
+    }
     // Pass selected app info to user defaults
     NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
     [lcUserDefaults setObject:appInfo[@"hostFBSIdentityToken"] forKey:@"hostFBSIdentityToken"];
@@ -94,12 +102,19 @@ int LiveProcessMain(int argc, char *argv[]) {
     
     bool access = false;
     NSArray* bookmarks = appInfo[@"bookmarks"];
-    NSMutableArray<NSURL *>* bookmarkedUrls = [NSMutableArray array];
+    static NSMutableArray<NSURL *> *sActiveBookmarkedURLs = nil;
+    sActiveBookmarkedURLs = [NSMutableArray array];
+    NSMutableArray<NSURL *>* bookmarkedUrls = sActiveBookmarkedURLs;
     for(int i = 0; i < bookmarks.count; i++) {
         bool isStale = false;
         NSError* error = nil;
-        bookmarkedUrls[i] = [NSURL URLByResolvingBookmarkData:bookmarks[i] options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&error];
-        access = [bookmarkedUrls[i] startAccessingSecurityScopedResource];
+        NSURL *resolved = [NSURL URLByResolvingBookmarkData:bookmarks[i] options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&error];
+        if (resolved) {
+            [bookmarkedUrls addObject:resolved];
+            if ([resolved startAccessingSecurityScopedResource]) {
+                access = true;
+            }
+        }
     }
     
     if ([appInfo[@"selected"] isEqualToString:@"builtinSideStore"]) {
@@ -139,16 +154,20 @@ extern int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]);
 // Extension entry point
 int NSExtensionMain(int argc, char *argv[], char *envp[], char *apple[]) {
     xpc_object_t properties = launch_copy_extension_properties_for_pid(getpid());
-    pid_t expectedHostPID = (pid_t)xpc_dictionary_get_int64(properties, "XPCExtensionHostPID");
+    pid_t expectedHostPID = (properties && xpc_get_type(properties) == XPC_TYPE_DICTIONARY)
+        ? (pid_t)xpc_dictionary_get_int64(properties, "XPCExtensionHostPID")
+        : 0;
 
-    NSString *appGroup = LCSharedUtils.appGroupID;
+    if (expectedHostPID > 0) {
+        NSString *appGroup = LCSharedUtils.appGroupID;
 
-    NSString *service = LCLivePlugInServiceName(appGroup, expectedHostPID);
-    mach_port_t port = MACH_PORT_NULL;
-    kern_return_t status = bootstrap_look_up(bootstrap_port, service.UTF8String, &port);
-    if (status == KERN_SUCCESS && MACH_PORT_VALID(port)) {
-        mach_port_deallocate(mach_task_self(), port);
-        return LivePlugInMain(argc, argv, envp, apple);
+        NSString *service = LCLivePlugInServiceName(appGroup, expectedHostPID);
+        mach_port_t port = MACH_PORT_NULL;
+        kern_return_t status = bootstrap_look_up(bootstrap_port, service.UTF8String, &port);
+        if (status == KERN_SUCCESS && MACH_PORT_VALID(port)) {
+            mach_port_deallocate(mach_task_self(), port);
+            return LivePlugInMain(argc, argv, envp, apple);
+        }
     }
     
 #pragma clang diagnostic push

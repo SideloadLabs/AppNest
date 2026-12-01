@@ -326,6 +326,9 @@ struct LCContainerView : View {
                         }
                         
                         if(container.storageBookMark == nil) {
+            LCSharedUtils.removeWebKitDataStore(forContainerUUID: container.folderName)
+            let tmpSubdir = fm.temporaryDirectory.appendingPathComponent(container.folderName, isDirectory: true)
+            try? fm.removeItem(at: tmpSubdir)
                             Button(role:.destructive) {
                                 Task { await removeContainer() }
                             } label: {

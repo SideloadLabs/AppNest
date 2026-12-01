@@ -7,6 +7,27 @@
 
 import Foundation
 
+/// Runtime interception telemetry recorded inside a container by `TweakLoader` hooks.
+struct LCProfileRuntimeTelemetry: Equatable, Sendable {
+    let spoofProfileEnabled: Bool
+    let blockDeviceInfoReads: Bool
+    let realHostMachine: String
+    let spoofedHardwareModel: String
+    let spoofedBoardModel: String
+    let spoofedSystemVersion: String
+    let hardwareInterceptions: Int
+    let networkInterceptions: Int
+    let webkitInterceptions: Int
+    let updatedAt: Date?
+
+    var totalInterceptions: Int {
+        hardwareInterceptions + networkInterceptions + webkitInterceptions
+    }
+}
+
+/// Persistent per-container isolation and device-fingerprint spoof configuration
+/// serialized to `LCContainerInfo.plist`.
+@MainActor
 class LCContainer : ObservableObject, Hashable {
     @Published var folderName : String
     @Published var name : String
@@ -15,9 +36,9 @@ class LCContainer : ObservableObject, Hashable {
     @Published var storageBookMark: Data?
     @Published var resolvedContainerURL: URL?
     @Published var bookmarkResolved = false
-    var bookmarkResolveContinuation: UnsafeContinuation<(), Never>? = nil
     
     @Published var isolateAppGroup : Bool
+    @Published var isolateWebViewData: Bool
 
     @Published var spoofIdentifierForVendor : Bool {
         didSet {
@@ -27,6 +48,92 @@ class LCContainer : ObservableObject, Hashable {
         }
     }
     public var spoofedIdentifier: String?
+    @Published var strictTestMode: Bool
+    @Published var strictAutoWipeOnExit: Bool
+    @Published var blockDeviceInfoReads: Bool
+    @Published var spoofProfileEnabled: Bool
+    @Published var rotateSpoofProfileOnLaunch: Bool
+    @Published var rotateOSMajorVersions: String
+    @Published var rotateUsesRealDeviceTemplates: Bool
+    @Published var spoofIdentityCategoryEnabled: Bool
+    @Published var spoofSystemCategoryEnabled: Bool
+    @Published var spoofDisplayCategoryEnabled: Bool
+    @Published var spoofLocaleCategoryEnabled: Bool
+    @Published var spoofBatteryCategoryEnabled: Bool
+    @Published var spoofTelephonyCategoryEnabled: Bool
+    @Published var spoofNetworkHeadersCategoryEnabled: Bool
+    @Published var spoofAccessibilityCategoryEnabled: Bool
+    @Published var spoofStorageCategoryEnabled: Bool
+    @Published var spoofNetworkEnvironmentCategoryEnabled: Bool
+    @Published var spoofAudioCategoryEnabled: Bool
+    @Published var spoofGraphicsCategoryEnabled: Bool
+    @Published var spoofWebViewCategoryEnabled: Bool
+    @Published var spoofAppPrivacyCategoryEnabled: Bool
+    @Published var spoofSensorsAndUserDataCategoryEnabled: Bool
+    @Published var spoofDeviceName: String
+    @Published var spoofDeviceModel: String
+    @Published var spoofSystemName: String
+    @Published var spoofSystemVersion: String
+    @Published var spoofLocaleIdentifier: String
+    @Published var spoofTimeZoneIdentifier: String
+    @Published var spoofBatteryLevel: Double
+    @Published var spoofBatteryState: Int
+    @Published var spoofLowPowerModeEnabled: Bool
+    @Published var spoofSubscriberIdentifier: String
+    @Published var spoofSubscriberCarrierTokenBase64: String
+    @Published var spoofSubscriberSIMInsertedEnabled: Bool
+    @Published var spoofSubscriberSIMInserted: Bool
+    @Published var spoofRadioAccessTechnology: String
+    @Published var spoofHardwareModel: String
+    @Published var spoofDeviceVariantId: String
+    @Published var spoofHostName: String
+    @Published var spoofBoardModel: String
+    @Published var spoofKernelVersion: String
+    @Published var spoofBootTime: Int64
+    @Published var spoofCPUType: Int
+    @Published var spoofCPUSubtype: Int
+    @Published var spoofProcessorCount: Int
+    @Published var spoofPhysicalMemory: Int64
+    @Published var spoofThermalState: Int
+    @Published var spoofScreenWidth: Double
+    @Published var spoofScreenHeight: Double
+    @Published var spoofScreenScale: Double
+    @Published var spoofScreenNativeScale: Double
+    @Published var spoofMaximumFramesPerSecond: Int
+    @Published var spoofScreenBrightness: Double
+    @Published var spoofUserInterfaceStyle: Int
+    @Published var spoofAccessibilityContrast: Int
+    @Published var spoofDisplayGamut: Int
+    @Published var spoofHorizontalSizeClass: Int
+    @Published var spoofVerticalSizeClass: Int
+    @Published var spoofPreferredContentSizeCategory: String
+    @Published var spoofSafeAreaTop: Double
+    @Published var spoofSafeAreaLeft: Double
+    @Published var spoofSafeAreaBottom: Double
+    @Published var spoofSafeAreaRight: Double
+    @Published var spoofStorageTotalCapacity: Int64
+    @Published var spoofStorageAvailableCapacity: Int64
+    @Published var spoofGPUName: String
+    @Published var spoofAudioOutputVolume: Double
+    @Published var spoofAudioSampleRate: Double
+    @Published var spoofAudioOutputLatency: Double
+    @Published var spoofAudioInputLatency: Double
+    @Published var spoofAudioOtherPlaying: Bool
+    @Published var spoofAudioOutputChannels: Int
+    @Published var spoofAudioInputChannels: Int
+    @Published var spoofGPUWorkingSetSize: Int64
+    @Published var spoofGraphicsSupportsRayTracing: Bool
+    @Published var spoofGraphicsSupportsAllFamilies: Bool
+    @Published var spoofStorageVolumeName: String
+    @Published var spoofStorageVolumeUUID: String
+    @Published var spoofStorageFileCreationTime: Int64
+    @Published var spoofStorageVolumeCreationTime: Int64
+    @Published var spoofCustomUserAgent: String
+    @Published var spoofWebGLVendor: String
+    @Published var spoofWebGLRenderer: String
+    @Published var spoofWebCanvasSeed: String
+    @Published var spoofWebColorDepth: Int
+    @Published var spoofFeatureOverrides: [String: Bool]
     @Published var strictTestMode: Bool
     @Published var strictAutoWipeOnExit: Bool
     @Published var blockDeviceInfoReads: Bool
@@ -366,7 +473,10 @@ extension LCAppInfo {
             return dictArr.map{ dict in
                 let ans = LCContainer(infoDict: dict, isShared: isShared)
                 if upgrade {
-                    ans.makeLCContainerInfoPlist(appIdentifier: bundleIdentifier()!, keychainGroupId: 0)
+                    ans.makeLCContainerInfoPlist(
+                        appIdentifier: bundleIdentifier()!,
+                        keychainGroupId: LCContainer.allocateKeychainGroupId()
+                    )
                 }
                 return ans
             }

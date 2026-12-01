@@ -12,7 +12,15 @@ import Security
 import Combine
 
 struct LCPath {
-    public static let docPath = {
+    public static let docPath: URL = {
+        // When running inside a Single-App guest process, HOME points to the
+        // guest app's data container; LC_HOME_PATH always preserves LiveContainer's real home.
+        if let lcHome = getenv("LC_HOME_PATH") {
+            let homeStr = String(cString: lcHome)
+            if !homeStr.isEmpty {
+                return URL(fileURLWithPath: homeStr, isDirectory: true).appendingPathComponent("Documents", isDirectory: true)
+            }
+        }
         let fm = FileManager()
         return fm.urls(for: .documentDirectory, in: .userDomainMask).last!
     }()
@@ -37,8 +45,19 @@ struct LCPath {
     public static let lcGroupDataPath = lcGroupDocPath.appendingPathComponent("Data/Application")
     public static let lcGroupAppGroupPath = lcGroupDocPath.appendingPathComponent("Data/AppGroup")
     public static let lcGroupTweakPath = lcGroupDocPath.appendingPathComponent("Tweaks")
+
+    @discardableResult
+    static func reconcileBackupPolicy() -> Bool {
+        let policy = LCBackupPolicyManager.policy(from: LCUtils.appGroupUserDefault)
+        return LCBackupPolicyManager.applyPolicy(
+            policy,
+            homeURL: docPath.deletingLastPathComponent(),
+            appGroupURL: LCSharedUtils.appGroupPath()
+        )
+    }
     
     public static func ensureAppGroupPaths() throws {
+        defer { reconcileBackupPolicy() }
         let fm = FileManager()
         if !fm.fileExists(atPath: LCPath.lcGroupBundlePath.path) {
             try fm.createDirectory(at: LCPath.lcGroupBundlePath, withIntermediateDirectories: true)
@@ -52,6 +71,7 @@ struct LCPath {
     }
 }
 
+@MainActor
 class SharedModel: ObservableObject {
     static let guestURLSchemesKey = "LCGuestURLSchemes"
     static let guestURLLaunchMapKey = "LCGuestURLLaunchMap"
@@ -123,6 +143,16 @@ class SharedModel: ObservableObject {
     static let isLiquidGlassEnabled: Bool = {
         if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern:-2), "_UISolariumEnabled") {
             return unsafeBitCast(symbol, to: (@convention(c) () -> Bool).self)()
+        }
+        // Fallback if the private probe symbol is unavailable: inspect the host
+        // app's Info.plist (not a guest's swizzled Bundle.main).
+        let hostBundle = UserDefaults.lcMainBundle() ?? Bundle.main
+        if #available(iOS 19.0, *), (dyld_get_program_sdk_version() >= 0x1a0000 || UserDefaults.standard.bool(forKey: "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck")) {
+            if let compatibilityEnabled = hostBundle.infoDictionary?["UIDesignRequiresCompatibility"] as? Bool, compatibilityEnabled {
+                return false
+            }
+            
+            return true
         }
         return false
     }()
@@ -202,38 +232,139 @@ class SharedModel: ObservableObject {
 class DataManager {
     static let shared = DataManager()
     let model = SharedModel()
+    private var hasLoadedWorkspaceData = false
+
+    func loadWorkspaceData(force: Bool = false) {
+        guard force || !hasLoadedWorkspaceData else {
+            return
+        }
+        hasLoadedWorkspaceData = true
+
+        let fm = FileManager()
+        var tempAppDataFolderNames : [String] = []
+        var tempTweakFolderNames : [String] = []
+        
+        var tempApps: [LCAppModel] = []
+        var tempArm32EmuApps: [LCAppModel] = []
+        var tempHiddenApps: [LCAppModel] = []
+
+        do {
+            // load apps
+            try fm.createDirectory(at: LCPath.bundlePath, withIntermediateDirectories: true)
+            let appDirs = try fm.contentsOfDirectory(atPath: LCPath.bundlePath.path)
+            for appDir in appDirs {
+                if !appDir.hasSuffix(".app") {
+                    continue
+                }
+                let newApp = LCAppInfo(bundlePath: "\(LCPath.bundlePath.path)/\(appDir)")!
+                newApp.relativeBundlePath = appDir
+                newApp.isShared = false
+                let model = LCAppModel(appInfo: newApp)
+                if newApp.isHidden {
+                    tempHiddenApps.append(model)
+                } else {
+                    tempApps.append(LCAppModel(appInfo: newApp))
+                }
+                if newApp.is32bitEmulator {
+                    tempArm32EmuApps.append(model)
+                }
+            }
+            if LCPath.lcGroupDocPath != LCPath.docPath {
+                try fm.createDirectory(at: LCPath.lcGroupBundlePath, withIntermediateDirectories: true)
+                let appDirsShared = try fm.contentsOfDirectory(atPath: LCPath.lcGroupBundlePath.path)
+                for appDir in appDirsShared {
+                    if !appDir.hasSuffix(".app") {
+                        continue
+                    }
+                    let newApp = LCAppInfo(bundlePath: "\(LCPath.lcGroupBundlePath.path)/\(appDir)")!
+                    newApp.relativeBundlePath = appDir
+                    newApp.isShared = true
+                    let model = LCAppModel(appInfo: newApp)
+                    if newApp.isHidden {
+                        tempHiddenApps.append(model)
+                    } else {
+                        tempApps.append(LCAppModel(appInfo: newApp))
+                    }
+                    if newApp.is32bitEmulator {
+                        tempArm32EmuApps.append(model)
+                    }
+                }
+            }
+            // load document folders
+            try fm.createDirectory(at: LCPath.dataPath, withIntermediateDirectories: true)
+            let dataDirs = try fm.contentsOfDirectory(atPath: LCPath.dataPath.path)
+            for dataDir in dataDirs {
+                let dataDirUrl = LCPath.dataPath.appendingPathComponent(dataDir)
+                if !dataDirUrl.hasDirectoryPath {
+                    continue
+                }
+                tempAppDataFolderNames.append(dataDir)
+            }
+            
+            // load tweak folders
+            try fm.createDirectory(at: LCPath.tweakPath, withIntermediateDirectories: true)
+            let tweakDirs = try fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)
+            for tweakDir in tweakDirs {
+                // .lc_shared_jbroot (DebImporter's cross-package resource mirror) is a
+                // real directory sitting at this same top level, not a tweak folder the
+                // user picked or created -- skip anything dotfile-prefixed here so it
+                // doesn't show up as a selectable tweak folder in the per-app picker.
+                if tweakDir.hasPrefix(".") {
+                    continue
+                }
+                let tweakDirUrl = LCPath.tweakPath.appendingPathComponent(tweakDir)
+                if !tweakDirUrl.hasDirectoryPath {
+                    continue
+                }
+                let folderName = tweakDir.hasSuffix(".disabled") ? String(tweakDir.dropLast(".disabled".count)) : tweakDir
+                tempTweakFolderNames.append(folderName)
+            }
+        } catch {
+            NSLog("[LC] error:\(error)")
+        }
+        
+        model.apps = tempApps
+        model.arm32EmuApps = tempArm32EmuApps
+        model.hiddenApps = tempHiddenApps
+        model.appDataFolderNames = tempAppDataFolderNames
+        model.tweakFolderNames = tempTweakFolderNames
+        model.syncSharedGuestURLIndex()
+        LCPath.reconcileBackupPolicy()
+    }
+@MainActor
+    var sourcesViewModel: AltStoreSourcesViewModel {
+        AltStoreSourcesViewModel.shared
+    }
 }
 
-class AlertHelper<T> : ObservableObject {
+@MainActor
+class AlertHelper<T: Sendable> : ObservableObject {
     @Published var show = false
-    private var result : T?
-    private var c : UnsafeContinuation<Void, Never>? = nil
+    private var continuation : CheckedContinuation<T?, Never>? = nil
     
     func open() async -> T? {
-        await withUnsafeContinuation { c in
-            self.c = c
-            Task { await MainActor.run {
-                self.show = true
-            }}
+        if let existing = continuation {
+            self.continuation = nil
+            existing.resume(returning: nil)
         }
-        return self.result
+        return await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            self.show = true
+        }
     }
     
     func close(result: T?) {
-        if let c {
-            self.result = result
-            c.resume()
-            self.c = nil
+        self.show = false
+        if let continuation {
+            self.continuation = nil
+            continuation.resume(returning: result)
         }
-        DispatchQueue.main.async {
-            self.show = false
-        }
-
     }
 }
 
 typealias YesNoHelper = AlertHelper<Bool>
 
+@MainActor
 class InputHelper : AlertHelper<String> {
     @Published var initVal = ""
     
@@ -254,9 +385,11 @@ extension String: @retroactive LocalizedError {
         
     private static var enBundle : Bundle? = {
         let language = "en"
-        let path = Bundle.main.path(forResource:language, ofType: "lproj")
-        let bundle = Bundle(path: path!)
-        return bundle
+        let hostBundle = UserDefaults.lcMainBundle() ?? Bundle.main
+        guard let path = hostBundle.path(forResource: language, ofType: "lproj") else {
+            return nil
+        }
+        return Bundle(path: path)
     }()
     
     var loc: String {
@@ -400,7 +533,7 @@ extension NSNotification {
     static let InstallAppNotification = Notification.Name.init("InstallAppNotification")
 }
 
-public enum LCTabIdentifier: Hashable {
+public enum LCTabIdentifier: Hashable, Sendable {
     case sources
     case apps
     case tweaks
@@ -410,7 +543,7 @@ public enum LCTabIdentifier: Hashable {
 }
 
 
-enum BatchMoveError: LocalizedError {
+enum BatchMoveError: LocalizedError, Sendable {
     case emptySource(URL)
     case sourceDoesNotExist(URL)
     case sourceIsNotReachable(URL, underlying: Error)

@@ -47,4 +47,7 @@ API_AVAILABLE(ios(16.0))
 - (void)handleStatusBarTapAction:(UIAction *)action;
 - (void)setEnableVisibility:(BOOL)visible;
 - (void)acquireForegroundAssertionForChildProcesses;
+// Guest app status bar / home indicator preferences, read from scene client settings.
+- (BOOL)clientPrefersStatusBarHidden;
+- (BOOL)clientPrefersHomeIndicatorAutoHidden;
 @end

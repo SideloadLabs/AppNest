@@ -3,8 +3,158 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <mach-o/dyld.h>
+#include <stdlib.h>
 #include <objc/runtime.h>
 #import "../LiveContainer/utils.h"
+#import "../LiveContainer/LCSharedUtils.h"
+
+static NSString *const kDisabledTweaksKey = @"disabledItems";
+static NSString *const kContainerInfoFileName = @"LCContainerInfo.plist";
+static NSString *const kStrictSessionMarkerFileName = @".lc_strict_session_active";
+static BOOL strictTestModeEnabled = NO;
+static BOOL strictAutoWipeOnExitEnabled = NO;
+static BOOL strictAutoWipePerformed = NO;
+static NSString *strictContainerHomePath = nil;
+static id strictWillTerminateObserver = nil;
+
+static void LCStrictAutoWipeOnExit(void);
+
+static NSString *LCStrictSessionMarkerPath(NSString *homePath) {
+    if(homePath.length == 0) {
+        return nil;
+    }
+    return [homePath stringByAppendingPathComponent:kStrictSessionMarkerFileName];
+}
+
+static void LCStrictWriteSessionMarker(NSString *homePath) {
+    NSString *markerPath = LCStrictSessionMarkerPath(homePath);
+    if(markerPath.length == 0) {
+        return;
+    }
+    [NSFileManager.defaultManager createFileAtPath:markerPath contents:[NSData data] attributes:nil];
+}
+
+static void LCStrictRemoveSessionMarker(NSString *homePath) {
+    NSString *markerPath = LCStrictSessionMarkerPath(homePath);
+    if(markerPath.length == 0) {
+        return;
+    }
+    [NSFileManager.defaultManager removeItemAtPath:markerPath error:nil];
+}
+
+static BOOL LCStrictSessionMarkerExists(NSString *homePath) {
+    NSString *markerPath = LCStrictSessionMarkerPath(homePath);
+    if(markerPath.length == 0) {
+        return NO;
+    }
+    return [NSFileManager.defaultManager fileExistsAtPath:markerPath];
+}
+
+static void LCStrictWipeContainerContentsIfNeeded(void) {
+    if(!strictTestModeEnabled || !strictAutoWipeOnExitEnabled) {
+        return;
+    }
+    NSString *homePath = strictContainerHomePath;
+    [NSClassFromString(@"LCSharedUtils") wipeStrictContainerIfNeededAtPath:homePath force:NO];
+}
+
+static void LCStrictRecoverStaleSessionIfNeeded(void) {
+    if(!strictAutoWipeOnExitEnabled || strictContainerHomePath.length == 0) {
+        return;
+    }
+    if(LCStrictSessionMarkerExists(strictContainerHomePath)) {
+        NSLog(@"[LC][StrictMode] Detected stale strict session marker. Applying deferred auto-wipe.");
+        LCStrictWipeContainerContentsIfNeeded();
+        LCStrictRemoveSessionMarker(strictContainerHomePath);
+    }
+}
+
+static void LCStrictRegisterLifecycleObservers(void) {
+    if(!strictAutoWipeOnExitEnabled || strictWillTerminateObserver != nil) {
+        return;
+    }
+    strictWillTerminateObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:^(NSNotification * _Nonnull note) {
+        LCStrictAutoWipeOnExit();
+    }];
+}
+
+static void LCStrictAutoWipeOnExit(void) {
+    @autoreleasepool {
+        if(strictAutoWipePerformed) {
+            return;
+        }
+        strictAutoWipePerformed = YES;
+        LCStrictWipeContainerContentsIfNeeded();
+        LCStrictRemoveSessionMarker(strictContainerHomePath);
+    }
+}
+
+static NSSet<NSString *> *disabledItemsForFolder(NSURL *folderURL) {
+    if (!folderURL || !folderURL.isFileURL) {
+        return [NSSet set];
+    }
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:[folderURL URLByAppendingPathComponent:@"TweakInfo.plist"]];
+    NSArray<NSString *> *disabled = info[kDisabledTweaksKey];
+    if (![disabled isKindOfClass:NSArray.class]) {
+        return [NSSet set];
+    }
+    return [NSSet setWithArray:disabled];
+}
+
+static BOOL isTweakURLDisabled(NSURL *url, NSURL *rootFolderURL) {
+    if (!url || !rootFolderURL) {
+        return NO;
+    }
+    NSURL *cursor = url;
+    NSString *rootPath = [rootFolderURL.path stringByStandardizingPath];
+    while (cursor && [[cursor.path stringByStandardizingPath] hasPrefix:rootPath]) {
+        NSURL *parent = cursor.URLByDeletingLastPathComponent;
+        NSSet<NSString *> *disabled = disabledItemsForFolder(parent);
+        if ([disabled containsObject:cursor.lastPathComponent]) {
+            return YES;
+        }
+        if ([[cursor.path stringByStandardizingPath] isEqualToString:rootPath]) {
+            break;
+        }
+        cursor = parent;
+    }
+    return NO;
+}
+
+static BOOL isSubstrateCompatibleTweakName(NSString *name) {
+    NSString *lower = name.lowercaseString;
+    return [lower containsString:@"cydiasubstrate"] ||
+           [lower containsString:@"ellekit"] ||
+           [lower containsString:@"libhooker"] ||
+           [lower containsString:@"substitute"];
+}
+
+static BOOL isTweakConflictingWithLoadedImage(NSURL *url, NSString *executableName) {
+    NSString *bundleFrameworksPath = NSBundle.mainBundle.privateFrameworksPath;
+    if (bundleFrameworksPath.length > 0) {
+        NSString *candidate = [bundleFrameworksPath stringByAppendingPathComponent:url.lastPathComponent];
+        if ([NSFileManager.defaultManager fileExistsAtPath:candidate]) {
+            return YES;
+        }
+    }
+
+    if (executableName.length == 0) {
+        return NO;
+    }
+    NSString *frameworkSuffix = [NSString stringWithFormat:@"/%@.framework/%@", executableName, executableName];
+    NSString *dylibSuffix = [NSString stringWithFormat:@"/%@", executableName];
+    uint32_t imageCount = _dyld_image_count();
+    for (uint32_t i = 0; i < imageCount; ++i) {
+        const char *imgC = _dyld_get_image_name(i);
+        if (!imgC) continue;
+        NSString *imgPath = [NSString stringWithUTF8String:imgC];
+        if ([imgPath hasSuffix:frameworkSuffix] || [imgPath hasSuffix:dylibSuffix]) {
+            return YES;
+        }
+    }
+    return NO;
+}
 #include "../LiveContainer/LCDebugLog.h"
 #include "../litehook/src/litehook.h"
 #import "DebPathRedirect.h"
@@ -12,6 +162,7 @@
 static NSString *const kDisabledTweaksKey = @"disabledItems";
 static NSString *const kContainerInfoFileName = @"LCContainerInfo.plist";
 static NSString *const kStrictSessionMarkerFileName = @".lc_strict_session_active";
+    NSString *binaryName = tweak;
 static BOOL strictTestModeEnabled = NO;
 static BOOL strictAutoWipeOnExitEnabled = NO;
 static BOOL strictAutoWipePerformed = NO;
@@ -274,16 +425,25 @@ static NSString *loadTweakAtURL(NSURL *url, NSString *sourceContext) {
             return [NSString stringWithFormat:@"Unable to load %@: Unable to read Info.Plist", tweak];
         }
         tweakPath = [[url URLByAppendingPathComponent:binary] path];
+        binaryName = binary;
     }
-    
-    void *handle = dlopen(tweakPath.UTF8String, RTLD_LAZY | RTLD_GLOBAL);
+
+    if (isTweakConflictingWithLoadedImage(url, binaryName)) {
+        NSLog(@"[TweakLoader] Skipping duplicate/conflicting tweak %@", tweak);
+        return nil;
+    }
+
+    BOOL exportGlobally = [NSUserDefaults.guestAppInfo[@"exportTweakSymbolsGlobally"] boolValue] ||
+        isSubstrateCompatibleTweakName(tweak);
+    int dlopenMode = RTLD_LAZY | (exportGlobally ? RTLD_GLOBAL : RTLD_LOCAL);
+    void *handle = dlopen(tweakPath.UTF8String, dlopenMode);
     const char *error = dlerror();
     
     // Restore previous tweak resource path
     gCurrentTweakResourcePath = previousTweakResourcePath;
     
     if (handle) {
-        NSLog(@"Loaded tweak %@", tweak);
+        NSLog(@"Loaded tweak %@ (%@)", tweak, exportGlobally ? @"GLOBAL" : @"LOCAL");
         return nil;
     } else if (error) {
         NSLog(@"Error: %s", error);
@@ -311,7 +471,7 @@ static void loadTweaksRecursively(NSURL *folderURL, NSURL *rootFolderURL, NSMuta
     NSArray<NSURL *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folderURL includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
     for (NSURL *fileURL in items) {
         NSString *name = fileURL.lastPathComponent;
-        if ([name hasSuffix:@".disabled"]) {
+        if ([name hasSuffix:@".disabled"] || isTweakURLDisabled(fileURL, globalTweakFolderURL)) {
             NSLog(@"Skipping disabled tweak %@", name);
             continue;
         }
@@ -334,7 +494,9 @@ static void loadTweaksRecursively(NSURL *folderURL, NSURL *rootFolderURL, NSMuta
 }
 
 static void showDlerrAlert(NSString *error) {
-    UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    UIWindowScene *scene = (UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject;
+    if (!scene) return;
+    UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Failed to load tweaks" message:error preferredStyle:UIAlertControllerStyleAlert];
     UIAlertAction* okAction = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction * action) {
         window.windowScene = nil;

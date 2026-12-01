@@ -76,8 +76,8 @@ typedef NS_ENUM(NSInteger, GeneratedIconStyle){
 };
 
 @interface UIImage(LiveContainer)
-+ (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder;
++ (instancetype _Null_unspecified)generateIconForBundleURL:(NSURL * _Null_unspecified)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder;
 @end
-BOOL saveCGImage(CGImageRef image, NSURL *url);
-CGImageRef loadCGImageFromURL(NSURL *url);
-NSNumber *LCGetDefaultClassicMode(NSURL *appURL);
+BOOL saveCGImage(CGImageRef _Null_unspecified image, NSURL * _Null_unspecified url);
+CGImageRef _Null_unspecified loadCGImageFromURL(NSURL * _Null_unspecified url);
+NSNumber * _Null_unspecified LCGetDefaultClassicMode(NSURL * _Null_unspecified appURL);

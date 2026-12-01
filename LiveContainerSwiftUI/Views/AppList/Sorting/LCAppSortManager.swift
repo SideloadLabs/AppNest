@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 import Combine
 
-enum AppSortType: String, CaseIterable {
+enum AppSortType: String, CaseIterable, Sendable {
     case defaultOrder = "default"
     case alphabetical = "alphabetical"
     case reverseAlphabetical = "reverse_alphabetical"
@@ -57,9 +57,10 @@ enum AppSortType: String, CaseIterable {
 }
 
 /// Manages the state and logic for sorting the list of applications.
+@MainActor
 class LCAppSortManager: ObservableObject {
     
-    static var shared: LCAppSortManager = LCAppSortManager()
+    static let shared: LCAppSortManager = LCAppSortManager()
     
     @AppStorage("LCAppSortType", store: LCUtils.appGroupUserDefault) var appSortType: AppSortType = .defaultOrder {
         didSet {
@@ -251,6 +252,21 @@ class LCAppSortManager: ObservableObject {
         sortedApps.append(contentsOf: remainingApps)
         
         return sortedApps
+    }
+
+    func updateBundleIdentifier(oldBundleId: String, newBundleId: String, relativeBundlePath: String) {
+        let oldKey = "\(oldBundleId):\(relativeBundlePath)"
+        let newKey = "\(newBundleId):\(relativeBundlePath)"
+        if let index = customSortOrder.firstIndex(of: oldKey) {
+            customSortOrder[index] = newKey
+        }
+    }
+
+    func refreshSort() {
+        sortedApps = getSortedApps(DataManager.shared.model.apps, sortType: appSortType, customSortOrder: customSortOrder)
+        if DataManager.shared.model.isHiddenAppUnlocked {
+            sortedHiddenApps = getSortedApps(DataManager.shared.model.hiddenApps, sortType: appSortType, customSortOrder: customSortOrder)
+        }
     }
     
 }

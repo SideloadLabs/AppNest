@@ -109,13 +109,13 @@ private struct LCManagedTweakFolderView: View {
         }
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseURL.lastPathComponent)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .navigationBarLeading) {
                 if let destinationMode, isRoot {
                     Button("lc.common.close".loc, action: destinationMode.onClose)
                 }
             }
 
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 if let destinationMode {
                     Button("Select Here") {
                         destinationMode.onSelect(baseURL)
@@ -129,7 +129,7 @@ private struct LCManagedTweakFolderView: View {
                 }
             }
 
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 if !isDestinationMode {
                     if !isTweakSigning {
                         Menu {

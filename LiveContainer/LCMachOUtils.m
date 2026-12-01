@@ -117,18 +117,30 @@ static void replaceDylinkerWithIDDylibCommand(struct dylinker_command* dylinkerC
     newDylibCommand->dylib.current_version = 0x10000;
     newDylibCommand->dylib.timestamp = 2;
     uint32_t nameSize = size - sizeof(struct dylib_command);
-    // we only have 8 bytes to use
     const char* name = basename((char *)path);
-    strncpy((void *)newDylibCommand + newDylibCommand->dylib.name.offset, name, nameSize);
-    *((char *)newDylibCommand + newDylibCommand->dylib.name.offset + nameSize - 1) = 0;
+    bzero((void *)newDylibCommand + newDylibCommand->dylib.name.offset, nameSize);
+    strlcpy((char *)newDylibCommand + newDylibCommand->dylib.name.offset, name, nameSize);
 }
 
 static void insertRPathCommand(const char *path, struct mach_header_64 *header) {
-    struct rpath_command *rpath = (struct rpath_command *)(sizeof(struct mach_header_64) + (void *)header+header->sizeofcmds);
+    if (!path || !header || header->magic != MH_MAGIC_64) {
+        return;
+    }
+    if (lcHasRPathCommand(header, path)) {
+        return;
+    }
+    size_t cmdsize = sizeof(struct rpath_command) + rnd32((uint32_t)strlen(path) + 1, 8);
+    uint32_t minDataOffset = lcMinHeaderDataOffset(header);
+    size_t currentEnd = sizeof(struct mach_header_64) + header->sizeofcmds;
+    if (minDataOffset == UINT32_MAX || currentEnd > minDataOffset || (minDataOffset - currentEnd) < cmdsize) {
+        return;
+    }
+    struct rpath_command *rpath = (struct rpath_command *)((uintptr_t)header + currentEnd);
+    bzero(rpath, cmdsize);
     rpath->cmd = LC_RPATH;
-    rpath->cmdsize = sizeof(struct rpath_command) + rnd32((uint32_t)strlen(path) + 1, 8);
+    rpath->cmdsize = (uint32_t)cmdsize;
     rpath->path.offset = sizeof(struct rpath_command);
-    strncpy((void *)rpath + rpath->path.offset, path, strlen(path));
+    strlcpy((char *)rpath + rpath->path.offset, path, cmdsize - rpath->path.offset);
     header->ncmds++;
     header->sizeofcmds += rpath->cmdsize;
 }
@@ -468,6 +480,9 @@ bool LCIsMachOEncrypted(struct mach_header_64 *header) {
     return NO;
 }
 
+mach_header_u *LCGetLoadedImageHeader(int i0, const char* name);
+void *getDyldBase(void);
+
 uint64_t LCFindSymbolOffset(const char *basePath, const char *symbol) {
 #if !TARGET_OS_SIMULATOR
     const char *path = basePath;
@@ -476,11 +491,22 @@ uint64_t LCFindSymbolOffset(const char *basePath, const char *symbol) {
     const char *rootPath = getenv("DYLD_ROOT_PATH") ?: "";
     snprintf(path, sizeof(path), "%s%s", rootPath, basePath);
 #endif
+    struct mach_header_64 *loadedHeader = (strcmp(basePath, "/usr/lib/dyld") == 0)
+        ? (struct mach_header_64 *)getDyldBase()
+        : (struct mach_header_64 *)LCGetLoadedImageHeader(0, basePath);
+    const uint8_t *targetUUID = loadedHeader ? LCGetMachOUUID(loadedHeader) : NULL;
+
     __block uint64_t offset = 0;
     LCParseMachO(path, true, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr) {
-        if(header->cputype != CPU_TYPE_ARM64) return;
+        if (offset != 0 || header->cputype != CPU_TYPE_ARM64) return;
+        if (targetUUID) {
+            const uint8_t *sliceUUID = LCGetMachOUUID(header);
+            if (sliceUUID && memcmp(sliceUUID, targetUUID, 16) != 0) {
+                return;
+            }
+        }
         void *result = litehook_find_symbol_file(header, symbol);
-        if(result) {
+        if (result) {
             offset = (uint64_t)result - (uint64_t)header;
         }
     });
@@ -489,10 +515,18 @@ uint64_t LCFindSymbolOffset(const char *basePath, const char *symbol) {
 }
 
 mach_header_u *LCGetLoadedImageHeader(int i0, const char* name) {
+    if(!name) {
+        return NULL;
+    }
+    size_t nameLen = strlen(name);
     for(uint32_t i = i0; i < _dyld_image_count(); ++i) {
         const char* imgName = _dyld_get_image_name(i);
-        // cover simulator path aswell
-        if(imgName && strcmp(imgName + (strlen(imgName) - strlen(name)), name) == 0) {
+        if(!imgName) {
+            continue;
+        }
+        size_t imgLen = strlen(imgName);
+        // cover simulator path as well without unsigned underflow
+        if(imgLen >= nameLen && strcmp(imgName + (imgLen - nameLen), name) == 0) {
             return (struct mach_header_64*)_dyld_get_image_header(i);
         }
     }
@@ -583,13 +617,22 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     if(!codeSignCommand) {
         return @"Unable to find LC_CODE_SIGNATURE command.";
     }
+    uint32_t dataSize = codeSignCommand->datasize;
+    if (dataSize < sizeof(struct ui_CS_SuperBlob)) {
+        return @"CodeSign superblob truncated.";
+    }
     struct ui_CS_SuperBlob* blob = (void*)header + codeSignCommand->dataoff;
     if(blob->magic != OSSwapInt32(0xfade0cc0)) {
         return [NSString stringWithFormat:@"CodeSign blob magic mismatch %8x.", blob->magic];
     }
+    uint32_t blobCount = OSSwapInt32(blob->count);
+    uint32_t maxBlobs = (dataSize - (uint32_t)sizeof(struct ui_CS_SuperBlob)) / (uint32_t)sizeof(struct ui_CS_BlobIndex);
+    if (blobCount > maxBlobs) {
+        return @"CodeSign blob index count out of bounds.";
+    }
     struct ui_CS_BlobIndex* entitlementBlobIndex = 0;
     struct ui_CS_BlobIndex* nowIndex = (void*)blob + sizeof(struct ui_CS_SuperBlob);
-    for(int i = 0; i < OSSwapInt32(blob->count); i++) {
+    for(uint32_t i = 0; i < blobCount; i++) {
         if(OSSwapInt32(nowIndex->type) == 5) {
             entitlementBlobIndex = nowIndex;
             break;
@@ -599,11 +642,19 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     if(entitlementBlobIndex == 0) {
         return @"[LC] entitlement blob index not found.";
     }
-    struct ui_CS_blob* entitlementBlob = (void*)blob + OSSwapInt32(entitlementBlobIndex->offset);
+    uint32_t entOffset = OSSwapInt32(entitlementBlobIndex->offset);
+    if (entOffset > dataSize || dataSize - entOffset < sizeof(struct ui_CS_blob)) {
+        return @"Entitlement blob offset out of bounds.";
+    }
+    struct ui_CS_blob* entitlementBlob = (void*)blob + entOffset;
     if(entitlementBlob->magic != OSSwapInt32(0xfade7171)) {
-        return [NSString stringWithFormat:@"EntitlementBlob magic mismatch %8x.", blob->magic];
-    };
-    int32_t xmlLength = OSSwapInt32(entitlementBlob->length) - sizeof(struct ui_CS_blob);
+        return [NSString stringWithFormat:@"EntitlementBlob magic mismatch %8x.", entitlementBlob->magic];
+    }
+    uint32_t entLength = OSSwapInt32(entitlementBlob->length);
+    if (entLength < sizeof(struct ui_CS_blob) || entLength > dataSize - entOffset) {
+        return @"Entitlement blob length out of bounds.";
+    }
+    uint32_t xmlLength = entLength - (uint32_t)sizeof(struct ui_CS_blob);
     void* xmlPtr = (void*)entitlementBlob + sizeof(struct ui_CS_blob);
     
     if(entitlementXMLPtrOut) {
@@ -611,7 +662,10 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     }
 
     // entitlement xml in executable don't have \0 so we have to copy it first
-    char* xmlString = malloc(xmlLength + 1);
+    char* xmlString = malloc((size_t)xmlLength + 1);
+    if (!xmlString) {
+        return @"Out of memory allocating entitlement XML.";
+    }
     memcpy(xmlString, xmlPtr, xmlLength);
     xmlString[xmlLength] = 0;
 

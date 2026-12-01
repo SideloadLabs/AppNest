@@ -74,7 +74,7 @@ struct LCTweakHelpView: View {
             }
             .navigationTitle("lc.tweakView.helpTitle".loc)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("lc.common.done".loc) {
                         isPresent = false
                     }
@@ -221,7 +221,7 @@ struct LCTweakFolderView : View {
         }
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseUrl.lastPathComponent)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .navigationBarLeading) {
                 if isCopyMode {
                     if isRoot, let copyMode {
                         Button("lc.common.close".loc) {
@@ -236,14 +236,14 @@ struct LCTweakFolderView : View {
                     }
                 }
             }
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .navigationBarLeading) {
                 if isRoot && !isCopyMode {
                     Button("Isolated Tweaks", systemImage: "folder.badge.gearshape") {
                         isolatedManagementPresent = true
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 if let copyMode {
                     Button("Copy Here") {
                         copyMode.onCopyHere(baseUrl)
@@ -258,7 +258,7 @@ struct LCTweakFolderView : View {
                     EmptyView()
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 if !isCopyMode {
                     if !isTweakSigning && !isInstallingFromURL {
                         Menu {

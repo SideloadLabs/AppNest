@@ -29,8 +29,8 @@
 
 @interface ISImageDescriptor : NSObject
 @property (nonatomic, assign, readwrite) NSInteger appearance;
-@property (nonatomic, assign, readwrite) NSInteger appearanceVariant NS_AVAILABLE_IOS(18_0);
-@property (nonatomic, assign, readwrite) NSUInteger specialIconOptions NS_AVAILABLE_IOS(18_0);
+@property (nonatomic, assign, readwrite) NSInteger appearanceVariant;
+@property (nonatomic, assign, readwrite) NSUInteger specialIconOptions;
 @property (nonatomic, assign, readwrite) BOOL drawBorder;
 @property (nonatomic, assign, readwrite) BOOL shouldApplyMask;
 @property (atomic, assign, readwrite) BOOL ignoreCache;
@@ -105,7 +105,6 @@
 -(id)suggestedRecipe;
 -(void)setSuggestedRecipe:(id)suggestedRecipe;
 -(void)setResourceType:(NSUInteger)type;
--(void)setIconShape:(NSUInteger)type; // below ios 17
 @end
 
 @interface ISBundleResourceProvider : NSObject
@@ -225,8 +224,6 @@ NSMutableSet<ISBundleIcon*>* iconsNeedToGenerateOriginalIcon;
 @end
 
 BOOL saveCGImage(CGImageRef image, NSURL *url) {
-    // 1. Define the file type (PNG is lossless)
-    // For older systems, use kUTTypePNG
     CFStringRef type = (__bridge CFStringRef)(UTTypePNG.identifier);
 
     // 2. Create the image destination
@@ -276,6 +273,24 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
 
     // Note: The caller is responsible for calling CFRelease(image) when finished!
     return image;
+}
+
+static CGFloat LCActiveDisplayScale(void) {
+    CGFloat screenScale = UITraitCollection.currentTraitCollection.displayScale;
+    if (screenScale > 0) {
+        return screenScale;
+    }
+    if (NSThread.isMainThread) {
+        for (UISceneSession *session in UIApplication.sharedApplication.openSessions) {
+            if ([session.scene isKindOfClass:UIWindowScene.class]) {
+                CGFloat candidateScale = ((UIWindowScene *)session.scene).screen.scale;
+                if (candidateScale > 0) {
+                    return candidateScale;
+                }
+            }
+        }
+    }
+    return 3.0;
 }
 
 @implementation UIImage(LiveContainer)

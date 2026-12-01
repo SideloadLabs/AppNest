@@ -53,7 +53,12 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     return [LCAddonScopedLegacyKeys() containsObject:key];
 }
 
-@implementation LCAppInfo
+@implementation LCAppInfo {
+    UIColor *_memCachedColor;
+    BOOL _hasMemCachedColor;
+    UIColor *_memCachedColorDark;
+    BOOL _hasMemCachedColorDark;
+}
 
 - (instancetype)initWithBundlePath:(NSString*)bundlePath {
     self = [super init];
@@ -264,7 +269,10 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     
     if([NSFileManager.defaultManager fileExistsAtPath:cachedIconPath]) {
         CGImageRef imageRef = loadCGImageFromURL(cachedIconUrl);
-        uiIcon = [UIImage imageWithCGImage:imageRef];
+        if (imageRef) {
+            uiIcon = [UIImage imageWithCGImage:imageRef];
+            CGImageRelease(imageRef);
+        }
     }
     
     // generate and save icon cache to disk
@@ -336,20 +344,25 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     if (!icon) {
         icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:style hasBorder:NO];
     }
-    if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCFrameShortcutIcons"]) {
+    NSUserDefaults *hostDefaults = NSUserDefaults.lcUserDefaults ?: NSUserDefaults.standardUserDefaults;
+    if (![hostDefaults boolForKey:@"LCFrameShortcutIcons"]) {
         return icon;
     }
 
     UIImage *lcIcon = [UIImage imageNamed:@"AppIcon60x60@2x"];
+    if (!lcIcon || lcIcon.size.width <= 0 || lcIcon.size.height <= 0) {
+        return icon;
+    }
     CGFloat iconXY = (lcIcon.size.width - 40) / 2;
-    UIGraphicsBeginImageContextWithOptions(lcIcon.size, NO, 0.0);
-    [lcIcon drawInRect:CGRectMake(0, 0, lcIcon.size.width, lcIcon.size.height)];
-    CGRect rect = CGRectMake(iconXY, iconXY, 40, 40);
-    [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:7] addClip];
-    [icon drawInRect:rect];
-    UIImage *newIcon = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return newIcon;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:lcIcon.size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+        [lcIcon drawInRect:CGRectMake(0, 0, lcIcon.size.width, lcIcon.size.height)];
+        CGRect rect = CGRectMake(iconXY, iconXY, 40, 40);
+        [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:7] addClip];
+        [icon drawInRect:rect];
+    }];
 }
 
 - (NSDictionary *)generateWebClipConfigWithContainerId:(NSString*)containerId iconStyle:(GeneratedIconStyle)style{
@@ -553,13 +566,14 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     }
 
 - (void)patchExecAndSignIfNeedWithCompletionHandler:(void(^)(bool success, NSString* errorInfo))completetionHandler progressHandler:(void(^)(NSProgress* progress))progressHandler forceSign:(BOOL)forceSign {
-    [NSUserDefaults.standardUserDefaults setObject:@(YES) forKey:@"SigningInProgress"];
+    NSUserDefaults *hostDefaults = NSUserDefaults.lcUserDefaults ?: NSUserDefaults.standardUserDefaults;
+    [hostDefaults setObject:@(YES) forKey:@"SigningInProgress"];
     NSString *appPath = self.bundlePath;
 
     NSMutableDictionary *info = _info;
     NSMutableDictionary *infoPlist = _infoPlist;
     if (!info) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        [hostDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(NO, @"Info.plist not found");
         return;
     }
@@ -601,7 +615,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
             error = @"The app you tried to install is encrypted. Please provide decrypted app.";
         }
         if (error) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            [hostDefaults removeObjectForKey:@"SigningInProgress"];
             completetionHandler(NO, error);
             return;
         }
@@ -615,7 +629,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         }
         error = [self patchGuestExtensions];
         if (error) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            [hostDefaults removeObjectForKey:@"SigningInProgress"];
             completetionHandler(NO, error);
             return;
         }
@@ -626,7 +640,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     }
 
     if (!LCSharedUtils.certificatePassword || self.is32bit || self.dontSign) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        [hostDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(YES, nil);
         return;
     }
@@ -637,14 +651,14 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         bool signatureValid = checkCodeSignature(executablePath.UTF8String);
         
         if(signatureValid) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            [hostDefaults removeObjectForKey:@"SigningInProgress"];
             completetionHandler(YES, nil);
             return;
         }
     }
     
     if (!LCUtils.certificateData) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        [hostDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(NO, @"lc.signer.noCertificateFoundErr");
         return;
     }
@@ -653,7 +667,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
             void (^signCompletionHandler)(BOOL success, NSError *error)  = ^(BOOL success, NSError *_Nullable error) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+                    [hostDefaults removeObjectForKey:@"SigningInProgress"];
                     if(!success) {
                         completetionHandler(NO, error.localizedDescription);
                     } else {
@@ -670,7 +684,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
             
             __block NSProgress *progress = [LCUtils signAppBundleWithZSign:appPathURL completionHandler:signCompletionHandler];
 
-            if (progress) {
+            if (progress && progressHandler) {
                 progressHandler(progress);
             }
 }
@@ -686,6 +700,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 
         // copy remove rename
         NSString *executable = plist[@"CFBundleExecutable"];
+        if (![executable isKindOfClass:NSString.class] || executable.length == 0) continue;
         NSString *path = [bundlePath stringByAppendingPathComponent:executable];
         NSString *temporaryPath = [path stringByAppendingString:@".lcpatch"];
         NSError *fileError = nil;
@@ -700,7 +715,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
             hasARM64 = YES;
             encrypted |= LCIsMachOEncrypted(header);
             if (!encrypted) {
-                int patchResult = LCPatchExecSlice(path.fileSystemRepresentation, header, false);
+                int patchResult = LCPatchExecSlice(slicePath, header, false);
                 mismatch |= (patchResult & (PATCH_EXEC_RESULT_SEG_COUNT_MISMATCH | PATCH_EXEC_RESULT_MISALIGNED_LINKEDIT_STRING_POOL)) != 0;
             }
         });
@@ -771,7 +786,6 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
         return cachedMode.unsignedIntegerValue;
     }
 
-    NSError *error = nil;
     NSNumber *mode = LCGetDefaultClassicMode([NSURL fileURLWithPath:self.bundlePath]);
 
     _info[@"LCClassicModeCache"] = @{
@@ -867,7 +881,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 }
 
 - (void)setDontInjectTweakLoader:(bool)dontInjectTweakLoader {
-    if([_info[@"dontInjectTweakLoader"] boolValue] == dontInjectTweakLoader) {
+    if(_info[@"dontInjectTweakLoader"] != nil && self.dontInjectTweakLoader == dontInjectTweakLoader) {
         return;
     }
     
@@ -902,7 +916,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     NSString *infoPath = [NSString stringWithFormat:@"%@/Info.plist", self.bundlePath];
     if(doUseLCBundleId) {
         _info[@"LCOrignalBundleIdentifier"] = _infoPlist[@"CFBundleIdentifier"];
-        _infoPlist[@"CFBundleIdentifier"] = NSBundle.mainBundle.bundleIdentifier;
+        _infoPlist[@"CFBundleIdentifier"] = (NSUserDefaults.lcMainBundle ?: NSBundle.mainBundle).bundleIdentifier;
     } else if (_info[@"LCOrignalBundleIdentifier"]) {
         _infoPlist[@"CFBundleIdentifier"] = _info[@"LCOrignalBundleIdentifier"];
         [_info removeObjectForKey:@"LCOrignalBundleIdentifier"];
@@ -946,6 +960,15 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     [self save];
 }
 
+- (bool)enableBackgroundKeepAlive {
+    return [_info[@"enableBackgroundKeepAlive"] boolValue];
+}
+
+- (void)setEnableBackgroundKeepAlive:(bool)enableBackgroundKeepAlive {
+    _info[@"enableBackgroundKeepAlive"] = @(enableBackgroundKeepAlive);
+    [self save];
+}
+
 - (LCOrientationLock)orientationLock {
     return (LCOrientationLock) [((NSNumber*) _info[@"LCOrientationLock"]) intValue];
 }
@@ -955,7 +978,7 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 }
 
 - (MultitaskSpecified)multitaskSpecified {
-    return (LCOrientationLock) [((NSNumber*) _info[@"MultitaskSpecified"]) intValue];
+    return (MultitaskSpecified) [((NSNumber*) _info[@"MultitaskSpecified"]) intValue];
 }
 - (void)setMultitaskSpecified:(MultitaskSpecified)multitaskSpecified {
     _info[@"MultitaskSpecified"] = [NSNumber numberWithInt:(int) multitaskSpecified];
@@ -975,22 +998,28 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 }
 
 - (UIColor*)cachedColor {
+    if (_hasMemCachedColor) {
+        return _memCachedColor;
+    }
+    UIColor *resolved = nil;
     if(_info[@"cachedColor"] != nil) {
         NSData *colorData = _info[@"cachedColor"];
         NSError* error;
         UIColor *color = [NSKeyedUnarchiver unarchivedObjectOfClass:UIColor.class fromData:colorData error:&error];
         if (!error) {
-            return color;
+            resolved = color;
         } else {
             NSLog(@"[LC] failed to get color %@", error);
-            return nil;
         }
-    } else {
-        return nil;
     }
+    _memCachedColor = resolved;
+    _hasMemCachedColor = YES;
+    return resolved;
 }
 
 - (void)setCachedColor:(UIColor*) color {
+    _memCachedColor = color;
+    _hasMemCachedColor = YES;
     if(color == nil) {
         _info[@"cachedColor"] = nil;
     } else {
@@ -1006,22 +1035,28 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
 }
 
 - (UIColor*)cachedColorDark {
+    if (_hasMemCachedColorDark) {
+        return _memCachedColorDark;
+    }
+    UIColor *resolved = nil;
     if(_info[@"cachedColorDark"] != nil) {
         NSData *colorData = _info[@"cachedColorDark"];
         NSError* error;
         UIColor *color = [NSKeyedUnarchiver unarchivedObjectOfClass:UIColor.class fromData:colorData error:&error];
         if (!error) {
-            return color;
+            resolved = color;
         } else {
             NSLog(@"[LC] failed to get color %@", error);
-            return nil;
         }
-    } else {
-        return nil;
     }
+    _memCachedColorDark = resolved;
+    _hasMemCachedColorDark = YES;
+    return resolved;
 }
 
 - (void)setCachedColorDark:(UIColor*)color {
+    _memCachedColorDark = color;
+    _hasMemCachedColorDark = YES;
     if(color == nil) {
         _info[@"cachedColorDark"] = nil;
     } else {
@@ -2899,6 +2934,818 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     self.customIconName = nil;
     _autoSaveDisabled = autoSaveWasDisabled;
     [self save];
+}
+
+- (bool)autoCleanCacheOnLaunch {
+    if(_info[@"autoCleanCacheOnLaunch"] != nil) {
+        return [_info[@"autoCleanCacheOnLaunch"] boolValue];
+    } else {
+        return NO;
+    }
+}
+
+- (void)setAutoCleanCacheOnLaunch:(bool)autoCleanCacheOnLaunch {
+    _info[@"autoCleanCacheOnLaunch"] = [NSNumber numberWithBool:autoCleanCacheOnLaunch];
+    [self save];
+}
+
+- (NSDate*)lastAutoCleanDate {
+    return _info[@"lastAutoCleanDate"];
+}
+
+- (void)setLastAutoCleanDate:(NSDate *)lastAutoCleanDate {
+    if(lastAutoCleanDate) {
+        _info[@"lastAutoCleanDate"] = lastAutoCleanDate;
+    } else {
+        [_info removeObjectForKey:@"lastAutoCleanDate"];
+    }
+    [self save];
+}
+
+- (long long)autoCleanTotalBytesSaved {
+    if(_info[@"autoCleanTotalBytesSaved"] != nil) {
+        return [_info[@"autoCleanTotalBytesSaved"] longLongValue];
+    } else {
+        return 0;
+    }
+}
+
+- (void)setAutoCleanTotalBytesSaved:(long long)autoCleanTotalBytesSaved {
+    long long value = autoCleanTotalBytesSaved >= 0 ? autoCleanTotalBytesSaved : 0;
+    _info[@"autoCleanTotalBytesSaved"] = [NSNumber numberWithLongLong:value];
+    [self save];
+}
+
+- (void)recordAutoCleanWithBytesSaved:(long long)bytesSaved {
+    long long clampedBytesSaved = bytesSaved >= 0 ? bytesSaved : 0;
+    NSDate *now = NSDate.date;
+    
+    NSMutableArray<NSDictionary*>* history = [_info[@"autoCleanHistory"] mutableCopy];
+    if(!history) {
+        history = [[NSMutableArray alloc] init];
+    }
+    [history addObject:@{
+        @"date": now,
+        @"bytesSaved": @(clampedBytesSaved)
+    }];
+    
+    const NSUInteger maxHistoryEntries = 180;
+    if(history.count > maxHistoryEntries) {
+        NSRange rangeToDelete = NSMakeRange(0, history.count - maxHistoryEntries);
+        [history removeObjectsInRange:rangeToDelete];
+    }
+    
+    _info[@"autoCleanHistory"] = history;
+    _info[@"lastAutoCleanDate"] = now;
+    _info[@"autoCleanTotalBytesSaved"] = @([self autoCleanTotalBytesSaved] + clampedBytesSaved);
+    [self save];
+}
+
+- (long long)autoCleanBytesSavedInLastDays:(NSInteger)days {
+    if(days <= 0) {
+        return 0;
+    }
+    
+    NSArray<NSDictionary*>* history = _info[@"autoCleanHistory"];
+    if(!history || history.count == 0) {
+        return 0;
+    }
+    
+    NSCalendar *calendar = NSCalendar.currentCalendar;
+    NSDate *now = NSDate.date;
+    NSDate *startDate = [calendar dateByAddingUnit:NSCalendarUnitDay value:-days toDate:now options:0];
+    if(!startDate) {
+        return 0;
+    }
+    
+    long long total = 0;
+    for(NSDictionary *entry in history) {
+        NSDate *entryDate = entry[@"date"];
+        if(![entryDate isKindOfClass:NSDate.class]) {
+            continue;
+        }
+        if([entryDate compare:startDate] != NSOrderedAscending) {
+            NSNumber *saved = entry[@"bytesSaved"];
+            if([saved isKindOfClass:NSNumber.class]) {
+                total += saved.longLongValue;
+            }
+        }
+    }
+    
+    return total;
+}
+
+- (long long)lastAutoCleanBytesSaved {
+    NSArray<NSDictionary*>* history = _info[@"autoCleanHistory"];
+    if(!history || history.count == 0) {
+        return 0;
+    }
+    
+    NSDictionary *lastEntry = history.lastObject;
+    NSNumber *saved = lastEntry[@"bytesSaved"];
+    if(![saved isKindOfClass:NSNumber.class]) {
+        return 0;
+    }
+    return saved.longLongValue;
+}
+
+- (void)resetAutoCleanStats {
+    [_info removeObjectForKey:@"autoCleanHistory"];
+    [_info removeObjectForKey:@"lastAutoCleanDate"];
+    [_info removeObjectForKey:@"autoCleanTotalBytesSaved"];
+    [self save];
+}
+
+- (NSString *)sourceURL {
+    return _info[@"LCSourceURL"];
+}
+
+- (void)setSourceURL:(NSString *)sourceURL {
+    if (sourceURL.length > 0) {
+        _info[@"LCSourceURL"] = [sourceURL copy];
+    } else {
+        [_info removeObjectForKey:@"LCSourceURL"];
+    }
+    [self save];
+}
+
+- (NSString *)installedSourceVersion {
+    return _info[@"LCInstalledSourceVersion"];
+}
+
+- (void)setInstalledSourceVersion:(NSString *)installedSourceVersion {
+    if (installedSourceVersion.length > 0) {
+        _info[@"LCInstalledSourceVersion"] = [installedSourceVersion copy];
+    } else {
+        [_info removeObjectForKey:@"LCInstalledSourceVersion"];
+    }
+    [self save];
+}
+
+- (NSString *)installedSourceBuildVersion {
+    return _info[@"LCInstalledSourceBuildVersion"];
+}
+
+- (void)setInstalledSourceBuildVersion:(NSString *)installedSourceBuildVersion {
+    if (installedSourceBuildVersion.length > 0) {
+        _info[@"LCInstalledSourceBuildVersion"] = [installedSourceBuildVersion copy];
+    } else {
+        [_info removeObjectForKey:@"LCInstalledSourceBuildVersion"];
+    }
+    [self save];
+}
+
+- (NSString *)ignoredUpdateVersion {
+    return _info[@"LCIgnoredUpdateVersion"];
+}
+
+- (void)setIgnoredUpdateVersion:(NSString *)ignoredUpdateVersion {
+    if (ignoredUpdateVersion.length > 0) {
+        _info[@"LCIgnoredUpdateVersion"] = [ignoredUpdateVersion copy];
+    } else {
+        [_info removeObjectForKey:@"LCIgnoredUpdateVersion"];
+    }
+    [self save];
+}
+
+- (bool)debugModeEnabled {
+    return [_info[@"LCDebugModeEnabled"] boolValue];
+}
+
+- (void)setDebugModeEnabled:(bool)debugModeEnabled {
+    _info[@"LCDebugModeEnabled"] = @(debugModeEnabled);
+    [self save];
+}
+
+- (bool)exportTweakSymbolsGlobally {
+    return [_info[@"exportTweakSymbolsGlobally"] boolValue];
+}
+
+- (void)setExportTweakSymbolsGlobally:(bool)exportTweakSymbolsGlobally {
+    _info[@"exportTweakSymbolsGlobally"] = @(exportTweakSymbolsGlobally);
+    [self save];
+}
+
+#pragma mark - App Metadata & Info.plist Editing
+
+- (nullable NSString *)bundleName {
+    id val = _infoPlist[@"CFBundleName"];
+    return [val isKindOfClass:NSString.class] ? val : nil;
+}
+
+- (nullable NSString *)executableName {
+    id val = _infoPlist[@"CFBundleExecutable"];
+    return [val isKindOfClass:NSString.class] ? val : nil;
+}
+
+- (nullable NSString *)minimumOSVersion {
+    id val = _infoPlist[@"MinimumOSVersion"];
+    return [val isKindOfClass:NSString.class] ? val : nil;
+}
+
+- (BOOL)hasOriginalMetadataBackup {
+    return [_info[@"LCFactoryOriginalInfoPlistData"] isKindOfClass:NSData.class];
+}
+
+- (NSDictionary<NSString *, id> *)editableInfoPlistDictionary {
+    NSMutableDictionary *snapshot = nil;
+    NSData *serialized = [NSPropertyListSerialization dataWithPropertyList:_infoPlist ?: @{}
+                                                                    format:NSPropertyListBinaryFormat_v1_0
+                                                                   options:0
+                                                                     error:nil];
+    if (serialized) {
+        snapshot = [NSPropertyListSerialization propertyListWithData:serialized
+                                                             options:NSPropertyListMutableContainersAndLeaves
+                                                              format:NULL
+                                                               error:nil];
+    }
+    if (![snapshot isKindOfClass:NSMutableDictionary.class]) {
+        snapshot = [_infoPlist mutableCopy] ?: [[NSMutableDictionary alloc] init];
+    }
+    if ([self doUseLCBundleId]) {
+        NSString *originalId = _info[@"LCOrignalBundleIdentifier"];
+        if ([originalId isKindOfClass:NSString.class] && originalId.length > 0) {
+            snapshot[@"CFBundleIdentifier"] = originalId;
+        }
+    }
+    return snapshot;
+}
+
+- (nullable NSDictionary<NSString *, id> *)originalInfoPlistDictionary {
+    NSData *backupData = _info[@"LCFactoryOriginalInfoPlistData"];
+    if (![backupData isKindOfClass:NSData.class]) {
+        return nil;
+    }
+    id decoded = [NSPropertyListSerialization propertyListWithData:backupData
+                                                           options:NSPropertyListImmutable
+                                                            format:NULL
+                                                             error:nil];
+    return [decoded isKindOfClass:NSDictionary.class] ? decoded : nil;
+}
+
+- (NSArray<NSString *> *)appExtensionNames {
+    NSString *pluginsPath = [_bundlePath stringByAppendingPathComponent:@"PlugIns"];
+    NSArray<NSString *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:pluginsPath error:nil];
+    if (!items) {
+        return @[];
+    }
+    NSMutableArray<NSString *> *extensions = [[NSMutableArray alloc] init];
+    for (NSString *name in items) {
+        if ([name.pathExtension.lowercaseString isEqualToString:@"appex"]) {
+            [extensions addObject:name];
+        }
+    }
+    [extensions sortUsingSelector:@selector(localizedStandardCompare:)];
+    return extensions;
+}
+
+- (NSError *)lcMetadataErrorWithCode:(NSInteger)code message:(NSString *)message {
+    return [NSError errorWithDomain:@"com.livecontainer.metadata"
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message ?: @"Metadata operation failed."}];
+}
+
+- (BOOL)lcValidateBundleIdentifier:(NSString *)bundleId error:(NSError **)error {
+    if (![bundleId isKindOfClass:NSString.class] || bundleId.length == 0) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1001 message:@"Bundle Identifier cannot be empty."];
+        }
+        return NO;
+    }
+    if ([bundleId rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
+        [bundleId containsString:@"/"]) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1002 message:@"Bundle Identifier cannot contain spaces, newlines, or slashes."];
+        }
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)lcValidateExecutableName:(NSString *)execName error:(NSError **)error {
+    if (![execName isKindOfClass:NSString.class] || execName.length == 0) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1005 message:@"Info.plist must include a non-empty CFBundleExecutable string."];
+        }
+        return NO;
+    }
+    if ([execName containsString:@"/"] ||
+        [execName containsString:@"\0"] ||
+        [execName isEqualToString:@"."] ||
+        [execName isEqualToString:@".."]) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1009 message:@"CFBundleExecutable cannot contain path separators or traversal segments."];
+        }
+        return NO;
+    }
+    NSString *standardizedBundle = [[NSURL fileURLWithPath:_bundlePath isDirectory:YES] URLByStandardizingPath].path;
+    NSString *bundlePrefix = [standardizedBundle hasSuffix:@"/"] ? standardizedBundle : [standardizedBundle stringByAppendingString:@"/"];
+    NSString *resolvedExec = [[NSURL fileURLWithPath:[_bundlePath stringByAppendingPathComponent:execName]] URLByStandardizingPath].path;
+    if (![resolvedExec hasPrefix:bundlePrefix]) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1010 message:@"CFBundleExecutable must stay inside the app bundle."];
+        }
+        return NO;
+    }
+    return YES;
+}
+
+- (nullable NSData *)serializedOriginalInfoPlistSnapshot {
+    NSMutableDictionary *snapshot = [[self editableInfoPlistDictionary] mutableCopy];
+    return [NSPropertyListSerialization dataWithPropertyList:snapshot ?: @{}
+                                                      format:NSPropertyListBinaryFormat_v1_0
+                                                     options:0
+                                                       error:nil];
+}
+
+- (void)commitOriginalMetadataBackupSnapshot:(nullable NSData *)backupData {
+    if ([self hasOriginalMetadataBackup] || !backupData) {
+        return;
+    }
+    _info[@"LCFactoryOriginalInfoPlistData"] = backupData;
+    _info[@"LCFactoryInstalledSourceVersion"] = [_info[@"LCInstalledSourceVersion"] isKindOfClass:NSString.class] ? _info[@"LCInstalledSourceVersion"] : @"";
+    _info[@"LCFactoryInstalledSourceBuildVersion"] = [_info[@"LCInstalledSourceBuildVersion"] isKindOfClass:NSString.class] ? _info[@"LCInstalledSourceBuildVersion"] : @"";
+}
+
+- (BOOL)writeInfoPlistDictionaryAtomically:(NSDictionary *)dict error:(NSError **)error {
+    NSData *plistData = [NSPropertyListSerialization dataWithPropertyList:dict
+                                                                   format:NSPropertyListBinaryFormat_v1_0
+                                                                  options:0
+                                                                    error:error];
+    if (!plistData) {
+        return NO;
+    }
+    NSString *infoPath = [_bundlePath stringByAppendingPathComponent:@"Info.plist"];
+    return [plistData writeToFile:infoPath options:NSDataWritingAtomic error:error];
+}
+
+- (BOOL)applyCustomMetadataWithDisplayName:(nullable NSString *)displayName
+                                bundleName:(nullable NSString *)bundleName
+                          bundleIdentifier:(nullable NSString *)bundleIdentifier
+                              shortVersion:(nullable NSString *)shortVersion
+                              buildVersion:(nullable NSString *)buildVersion
+                          minimumOSVersion:(nullable NSString *)minimumOSVersion
+                  updateExtensionBundleIds:(BOOL)updateExtensions
+                      updateLocalizedNames:(BOOL)updateLocalized
+                                     error:(NSError * _Nullable * _Nullable)error {
+    NSString *trimmedDisplayName = [displayName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *trimmedBundleName = [bundleName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *trimmedBundleId = [bundleIdentifier stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *trimmedShortVersion = [shortVersion stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *trimmedBuildVersion = [buildVersion stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *trimmedMinOS = [minimumOSVersion stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+
+    if (bundleIdentifier != nil) {
+        if (![self lcValidateBundleIdentifier:trimmedBundleId error:error]) {
+            return NO;
+        }
+    } else {
+        trimmedBundleId = [self bundleIdentifier];
+        if (![self lcValidateBundleIdentifier:trimmedBundleId error:error]) {
+            return NO;
+        }
+    }
+
+    NSString *effectiveName = trimmedDisplayName.length > 0 ? trimmedDisplayName : trimmedBundleName;
+    if (effectiveName.length == 0) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1003 message:@"App Name cannot be empty."];
+        }
+        return NO;
+    }
+
+    NSString *oldBundleId = [[self bundleIdentifier] copy];
+    NSString *oldEffectiveDisplayName = [_infoPlist[@"CFBundleDisplayName"] isKindOfClass:NSString.class]
+        ? _infoPlist[@"CFBundleDisplayName"]
+        : [self displayName];
+    NSString *oldBundleName = [_infoPlist[@"CFBundleName"] isKindOfClass:NSString.class]
+        ? _infoPlist[@"CFBundleName"]
+        : @"";
+    BOOL hadExplicitDisplayName = [_infoPlist[@"CFBundleDisplayName"] isKindOfClass:NSString.class] && [(NSString *)_infoPlist[@"CFBundleDisplayName"] length] > 0;
+    BOOL displayNameChanged = ![trimmedDisplayName isEqualToString:(oldEffectiveDisplayName ?: @"")];
+    BOOL bundleNameChanged = ![trimmedBundleName isEqualToString:(oldBundleName ?: @"")];
+
+    NSData *pendingBackupSnapshot = [self hasOriginalMetadataBackup] ? nil : [self serializedOriginalInfoPlistSnapshot];
+
+    NSMutableDictionary *updatedInfoPlist = [[self editableInfoPlistDictionary] mutableCopy];
+    if (!updatedInfoPlist) {
+        updatedInfoPlist = [[NSMutableDictionary alloc] init];
+    }
+
+    if (hadExplicitDisplayName || displayNameChanged) {
+        if (trimmedDisplayName.length > 0) {
+            updatedInfoPlist[@"CFBundleDisplayName"] = trimmedDisplayName;
+        } else {
+            [updatedInfoPlist removeObjectForKey:@"CFBundleDisplayName"];
+        }
+    }
+
+    NSString *effectiveBundleName = trimmedBundleName.length > 0 ? trimmedBundleName : trimmedDisplayName;
+    if (effectiveBundleName.length > 0 && (![oldBundleName isEqualToString:@""] || bundleNameChanged || trimmedBundleName.length > 0)) {
+        updatedInfoPlist[@"CFBundleName"] = effectiveBundleName;
+    }
+
+    if ([self doUseLCBundleId]) {
+        updatedInfoPlist[@"CFBundleIdentifier"] = NSBundle.mainBundle.bundleIdentifier ?: trimmedBundleId;
+    } else {
+        updatedInfoPlist[@"CFBundleIdentifier"] = trimmedBundleId;
+    }
+
+    if (shortVersion != nil) {
+        if (trimmedShortVersion.length > 0) {
+            updatedInfoPlist[@"CFBundleShortVersionString"] = trimmedShortVersion;
+        } else {
+            [updatedInfoPlist removeObjectForKey:@"CFBundleShortVersionString"];
+        }
+    }
+
+    if (buildVersion != nil) {
+        if (trimmedBuildVersion.length > 0) {
+            updatedInfoPlist[@"CFBundleVersion"] = trimmedBuildVersion;
+        } else {
+            [updatedInfoPlist removeObjectForKey:@"CFBundleVersion"];
+        }
+    }
+
+    if (minimumOSVersion != nil) {
+        if (trimmedMinOS.length > 0) {
+            updatedInfoPlist[@"MinimumOSVersion"] = trimmedMinOS;
+        } else {
+            [updatedInfoPlist removeObjectForKey:@"MinimumOSVersion"];
+        }
+    }
+
+    if (![self writeInfoPlistDictionaryAtomically:updatedInfoPlist error:error]) {
+        return NO;
+    }
+
+    // Only mutate _info / _infoPlist after the atomic Info.plist write succeeded.
+    [self commitOriginalMetadataBackupSnapshot:pendingBackupSnapshot];
+    if ([self doUseLCBundleId]) {
+        _info[@"LCOrignalBundleIdentifier"] = trimmedBundleId;
+    }
+    _infoPlist = updatedInfoPlist;
+
+    if (shortVersion != nil && [_info[@"LCInstalledSourceVersion"] isKindOfClass:NSString.class]) {
+        if (trimmedShortVersion.length > 0) {
+            _info[@"LCInstalledSourceVersion"] = trimmedShortVersion;
+        } else {
+            [_info removeObjectForKey:@"LCInstalledSourceVersion"];
+        }
+    }
+    if (buildVersion != nil && [_info[@"LCInstalledSourceBuildVersion"] isKindOfClass:NSString.class]) {
+        if (trimmedBuildVersion.length > 0) {
+            _info[@"LCInstalledSourceBuildVersion"] = trimmedBuildVersion;
+        } else {
+            [_info removeObjectForKey:@"LCInstalledSourceBuildVersion"];
+        }
+    }
+
+    if (updateLocalized && (displayNameChanged || bundleNameChanged) && effectiveName.length > 0) {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSArray<NSString *> *bundleItems = [fm contentsOfDirectoryAtPath:_bundlePath error:nil];
+        NSMutableDictionary<NSString *, NSData *> *stringsBackups = [_info[@"LCFactoryOriginalInfoPlistStrings"] mutableCopy];
+        if (![stringsBackups isKindOfClass:NSMutableDictionary.class]) {
+            stringsBackups = [[NSMutableDictionary alloc] init];
+        }
+        BOOL backupAdded = NO;
+
+        for (NSString *item in bundleItems) {
+            if (![item.pathExtension.lowercaseString isEqualToString:@"lproj"]) {
+                continue;
+            }
+            NSString *stringsPath = [[_bundlePath stringByAppendingPathComponent:item] stringByAppendingPathComponent:@"InfoPlist.strings"];
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:stringsPath isDirectory:&isDir] || isDir) {
+                continue;
+            }
+            NSData *rawData = [NSData dataWithContentsOfFile:stringsPath];
+            if (!rawData) {
+                continue;
+            }
+            id parsed = [NSPropertyListSerialization propertyListWithData:rawData
+                                                                  options:NSPropertyListMutableContainersAndLeaves
+                                                                   format:NULL
+                                                                    error:nil];
+            if (![parsed isKindOfClass:NSMutableDictionary.class]) {
+                continue;
+            }
+            NSMutableDictionary *localizedDict = (NSMutableDictionary *)parsed;
+            BOOL touched = NO;
+            if (localizedDict[@"CFBundleDisplayName"] != nil) {
+                localizedDict[@"CFBundleDisplayName"] = effectiveName;
+                touched = YES;
+            }
+            if (localizedDict[@"CFBundleName"] != nil) {
+                localizedDict[@"CFBundleName"] = effectiveBundleName.length > 0 ? effectiveBundleName : effectiveName;
+                touched = YES;
+            }
+            if (!touched) {
+                continue;
+            }
+            if ([localizedDict writeBinToFile:stringsPath atomically:YES]) {
+                if (!stringsBackups[item]) {
+                    stringsBackups[item] = rawData;
+                    backupAdded = YES;
+                }
+            }
+        }
+        if (backupAdded) {
+            _info[@"LCFactoryOriginalInfoPlistStrings"] = stringsBackups;
+        }
+    }
+
+    if (updateExtensions &&
+        oldBundleId.length > 0 &&
+        ![oldBundleId isEqualToString:@"Unknown"] &&
+        ![oldBundleId isEqualToString:trimmedBundleId]) {
+        NSString *pluginsPath = [_bundlePath stringByAppendingPathComponent:@"PlugIns"];
+        NSArray<NSString *> *pluginNames = [self appExtensionNames];
+        NSMutableDictionary<NSString *, NSData *> *extBackups = [_info[@"LCFactoryOriginalExtensionInfoPlists"] mutableCopy];
+        if (![extBackups isKindOfClass:NSMutableDictionary.class]) {
+            extBackups = [[NSMutableDictionary alloc] init];
+        }
+        BOOL extBackupAdded = NO;
+        NSString *oldPrefix = [oldBundleId stringByAppendingString:@"."];
+        NSString *newPrefix = [trimmedBundleId stringByAppendingString:@"."];
+
+        for (NSString *appexName in pluginNames) {
+            NSString *extInfoPath = [[pluginsPath stringByAppendingPathComponent:appexName] stringByAppendingPathComponent:@"Info.plist"];
+            NSData *rawExtData = [NSData dataWithContentsOfFile:extInfoPath];
+            if (!rawExtData) {
+                continue;
+            }
+            id parsed = [NSPropertyListSerialization propertyListWithData:rawExtData
+                                                                  options:NSPropertyListMutableContainersAndLeaves
+                                                                   format:NULL
+                                                                    error:nil];
+            if (![parsed isKindOfClass:NSMutableDictionary.class]) {
+                continue;
+            }
+            NSMutableDictionary *extPlist = (NSMutableDictionary *)parsed;
+            BOOL touched = NO;
+            NSString *extBundleId = extPlist[@"CFBundleIdentifier"];
+            if ([extBundleId isKindOfClass:NSString.class]) {
+                if ([extBundleId isEqualToString:oldBundleId]) {
+                    extPlist[@"CFBundleIdentifier"] = trimmedBundleId;
+                    touched = YES;
+                } else if ([extBundleId hasPrefix:oldPrefix]) {
+                    extPlist[@"CFBundleIdentifier"] = [newPrefix stringByAppendingString:[extBundleId substringFromIndex:oldPrefix.length]];
+                    touched = YES;
+                }
+            }
+            id nsExtension = extPlist[@"NSExtension"];
+            if ([nsExtension isKindOfClass:NSMutableDictionary.class]) {
+                id extAttrs = nsExtension[@"NSExtensionAttributes"];
+                if ([extAttrs isKindOfClass:NSMutableDictionary.class]) {
+                    NSString *wkAppId = extAttrs[@"WKAppBundleIdentifier"];
+                    if ([wkAppId isKindOfClass:NSString.class] && [wkAppId isEqualToString:oldBundleId]) {
+                        extAttrs[@"WKAppBundleIdentifier"] = trimmedBundleId;
+                        touched = YES;
+                    }
+                }
+            }
+            if (!touched) {
+                continue;
+            }
+            if ([extPlist writeBinToFile:extInfoPath atomically:YES]) {
+                if (!extBackups[appexName]) {
+                    extBackups[appexName] = rawExtData;
+                    extBackupAdded = YES;
+                }
+            }
+        }
+        if (extBackupAdded) {
+            _info[@"LCFactoryOriginalExtensionInfoPlists"] = extBackups;
+        }
+    }
+
+    [self save];
+    return YES;
+}
+
+- (BOOL)replaceInfoPlistWithDictionary:(NSDictionary<NSString *, id> *)newInfoPlist
+                                 error:(NSError * _Nullable * _Nullable)error {
+    if (![newInfoPlist isKindOfClass:NSDictionary.class]) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1004 message:@"Top-level Info.plist must be a dictionary."];
+        }
+        return NO;
+    }
+
+    id execVal = newInfoPlist[@"CFBundleExecutable"];
+    if (![execVal isKindOfClass:NSString.class] || ![self lcValidateExecutableName:execVal error:error]) {
+        return NO;
+    }
+
+    id bundleIdVal = newInfoPlist[@"CFBundleIdentifier"];
+    NSString *trimmedBundleId = [bundleIdVal isKindOfClass:NSString.class]
+        ? [(NSString *)bundleIdVal stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        : @"";
+    if (![self lcValidateBundleIdentifier:trimmedBundleId error:error]) {
+        return NO;
+    }
+
+    NSArray<NSString *> *stringKeys = @[
+        @"CFBundleDisplayName",
+        @"CFBundleName",
+        @"CFBundleShortVersionString",
+        @"CFBundleVersion",
+        @"MinimumOSVersion"
+    ];
+    for (NSString *key in stringKeys) {
+        id value = newInfoPlist[key];
+        if (value != nil && ![value isKindOfClass:NSString.class]) {
+            if (error) {
+                *error = [self lcMetadataErrorWithCode:1011 message:[NSString stringWithFormat:@"%@ must be a String value.", key]];
+            }
+            return NO;
+        }
+    }
+
+    id urlTypes = newInfoPlist[@"CFBundleURLTypes"];
+    if (urlTypes != nil) {
+        if (![urlTypes isKindOfClass:NSArray.class]) {
+            if (error) {
+                *error = [self lcMetadataErrorWithCode:1012 message:@"CFBundleURLTypes must be an Array of Dictionaries."];
+            }
+            return NO;
+        }
+        for (id entry in (NSArray *)urlTypes) {
+            if (![entry isKindOfClass:NSDictionary.class]) {
+                if (error) {
+                    *error = [self lcMetadataErrorWithCode:1012 message:@"CFBundleURLTypes must contain Dictionary items."];
+                }
+                return NO;
+            }
+        }
+    }
+
+    NSData *serialized = [NSPropertyListSerialization dataWithPropertyList:newInfoPlist
+                                                                    format:NSPropertyListBinaryFormat_v1_0
+                                                                   options:0
+                                                                     error:error];
+    if (!serialized) {
+        return NO;
+    }
+
+    NSMutableDictionary *mutablePlist = [NSPropertyListSerialization propertyListWithData:serialized
+                                                                                  options:NSPropertyListMutableContainersAndLeaves
+                                                                                   format:NULL
+                                                                                    error:error];
+    if (![mutablePlist isKindOfClass:NSMutableDictionary.class]) {
+        if (error && !*error) {
+            *error = [self lcMetadataErrorWithCode:1006 message:@"Failed to encode Info.plist dictionary."];
+        }
+        return NO;
+    }
+
+    NSData *pendingBackupSnapshot = [self hasOriginalMetadataBackup] ? nil : [self serializedOriginalInfoPlistSnapshot];
+
+    if ([self doUseLCBundleId]) {
+        mutablePlist[@"CFBundleIdentifier"] = NSBundle.mainBundle.bundleIdentifier ?: trimmedBundleId;
+    } else {
+        mutablePlist[@"CFBundleIdentifier"] = trimmedBundleId;
+    }
+
+    if (![self writeInfoPlistDictionaryAtomically:mutablePlist error:error]) {
+        return NO;
+    }
+
+    // Commit _info / _infoPlist mutations only after atomic Info.plist write succeeds.
+    [self commitOriginalMetadataBackupSnapshot:pendingBackupSnapshot];
+    if ([self doUseLCBundleId]) {
+        _info[@"LCOrignalBundleIdentifier"] = trimmedBundleId;
+    }
+    _infoPlist = mutablePlist;
+
+    if ([_info[@"LCInstalledSourceVersion"] isKindOfClass:NSString.class]) {
+        NSString *newShortVersion = [mutablePlist[@"CFBundleShortVersionString"] isKindOfClass:NSString.class]
+            ? mutablePlist[@"CFBundleShortVersionString"]
+            : @"";
+        if (newShortVersion.length > 0) {
+            _info[@"LCInstalledSourceVersion"] = newShortVersion;
+        } else {
+            [_info removeObjectForKey:@"LCInstalledSourceVersion"];
+        }
+    }
+    if ([_info[@"LCInstalledSourceBuildVersion"] isKindOfClass:NSString.class]) {
+        NSString *newBuildVersion = [mutablePlist[@"CFBundleVersion"] isKindOfClass:NSString.class]
+            ? mutablePlist[@"CFBundleVersion"]
+            : @"";
+        if (newBuildVersion.length > 0) {
+            _info[@"LCInstalledSourceBuildVersion"] = newBuildVersion;
+        } else {
+            [_info removeObjectForKey:@"LCInstalledSourceBuildVersion"];
+        }
+    }
+
+    [self clearIconCache];
+    [self save];
+    return YES;
+}
+
+- (BOOL)resetInfoPlistToOriginalWithError:(NSError * _Nullable * _Nullable)error {
+    NSData *backupData = _info[@"LCFactoryOriginalInfoPlistData"];
+    if (![backupData isKindOfClass:NSData.class]) {
+        if (error) {
+            *error = [self lcMetadataErrorWithCode:1007 message:@"No original Info.plist backup is available for this app."];
+        }
+        return NO;
+    }
+
+    NSMutableDictionary *restored = [NSPropertyListSerialization propertyListWithData:backupData
+                                                                              options:NSPropertyListMutableContainersAndLeaves
+                                                                               format:NULL
+                                                                                error:error];
+    if (![restored isKindOfClass:NSMutableDictionary.class]) {
+        if (error && !*error) {
+            *error = [self lcMetadataErrorWithCode:1008 message:@"Stored Info.plist backup is corrupted."];
+        }
+        return NO;
+    }
+
+    NSString *origId = [restored[@"CFBundleIdentifier"] isKindOfClass:NSString.class] ? restored[@"CFBundleIdentifier"] : nil;
+    if ([self doUseLCBundleId]) {
+        restored[@"CFBundleIdentifier"] = NSBundle.mainBundle.bundleIdentifier ?: origId ?: @"";
+    }
+
+    if (![self writeInfoPlistDictionaryAtomically:restored error:error]) {
+        return NO;
+    }
+
+    if ([self doUseLCBundleId] && origId.length > 0) {
+        _info[@"LCOrignalBundleIdentifier"] = origId;
+    }
+
+    NSDictionary<NSString *, NSData *> *stringsBackups = _info[@"LCFactoryOriginalInfoPlistStrings"];
+    if ([stringsBackups isKindOfClass:NSDictionary.class]) {
+        [stringsBackups enumerateKeysAndObjectsUsingBlock:^(NSString *lprojName, NSData *rawData, BOOL *stop) {
+            if ([lprojName isKindOfClass:NSString.class] && [rawData isKindOfClass:NSData.class]) {
+                NSString *stringsPath = [[_bundlePath stringByAppendingPathComponent:lprojName] stringByAppendingPathComponent:@"InfoPlist.strings"];
+                [rawData writeToFile:stringsPath options:NSDataWritingAtomic error:nil];
+            }
+        }];
+    }
+
+    NSDictionary<NSString *, NSData *> *extBackups = _info[@"LCFactoryOriginalExtensionInfoPlists"];
+    if ([extBackups isKindOfClass:NSDictionary.class]) {
+        NSString *pluginsPath = [_bundlePath stringByAppendingPathComponent:@"PlugIns"];
+        [extBackups enumerateKeysAndObjectsUsingBlock:^(NSString *appexName, NSData *rawData, BOOL *stop) {
+            if ([appexName isKindOfClass:NSString.class] && [rawData isKindOfClass:NSData.class]) {
+                NSString *extInfoPath = [[pluginsPath stringByAppendingPathComponent:appexName] stringByAppendingPathComponent:@"Info.plist"];
+                [rawData writeToFile:extInfoPath options:NSDataWritingAtomic error:nil];
+            }
+        }];
+    }
+
+    NSString *factorySrcVer = _info[@"LCFactoryInstalledSourceVersion"];
+    if ([factorySrcVer isKindOfClass:NSString.class]) {
+        if (factorySrcVer.length > 0) {
+            _info[@"LCInstalledSourceVersion"] = factorySrcVer;
+        } else {
+            [_info removeObjectForKey:@"LCInstalledSourceVersion"];
+        }
+    }
+    NSString *factorySrcBuild = _info[@"LCFactoryInstalledSourceBuildVersion"];
+    if ([factorySrcBuild isKindOfClass:NSString.class]) {
+        if (factorySrcBuild.length > 0) {
+            _info[@"LCInstalledSourceBuildVersion"] = factorySrcBuild;
+        } else {
+            [_info removeObjectForKey:@"LCInstalledSourceBuildVersion"];
+        }
+    }
+
+    [_info removeObjectForKey:@"LCFactoryOriginalInfoPlistData"];
+    [_info removeObjectForKey:@"LCFactoryOriginalInfoPlistStrings"];
+    [_info removeObjectForKey:@"LCFactoryOriginalExtensionInfoPlists"];
+    [_info removeObjectForKey:@"LCFactoryInstalledSourceVersion"];
+    [_info removeObjectForKey:@"LCFactoryInstalledSourceBuildVersion"];
+
+    _infoPlist = restored;
+    [self clearIconCache];
+    [self save];
+    return YES;
+}
+
+- (void)reloadInfoPlistFromDisk {
+    NSString *infoPath = [_bundlePath stringByAppendingPathComponent:@"Info.plist"];
+    NSMutableDictionary *diskDict = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath];
+    if (![diskDict isKindOfClass:NSMutableDictionary.class]) {
+        return;
+    }
+    if ([self doUseLCBundleId]) {
+        NSString *diskId = diskDict[@"CFBundleIdentifier"];
+        NSString *lcId = NSBundle.mainBundle.bundleIdentifier;
+        if ([diskId isKindOfClass:NSString.class] && diskId.length > 0 && lcId.length > 0 && ![diskId isEqualToString:lcId]) {
+            _info[@"LCOrignalBundleIdentifier"] = diskId;
+            diskDict[@"CFBundleIdentifier"] = lcId;
+            [self writeInfoPlistDictionaryAtomically:diskDict error:nil];
+            [self save];
+        }
+    }
+    _infoPlist = diskDict;
+    [self clearIconCache];
 }
 
 @end

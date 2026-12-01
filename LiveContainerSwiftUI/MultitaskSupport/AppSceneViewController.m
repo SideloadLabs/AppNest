@@ -7,12 +7,13 @@
 #import "AppSceneViewController.h"
 #import "DecoratedAppSceneViewController.h"
 #import <sys/sysctl.h>
-#import "LiveContainerSwiftUI-Swift.h"
-#import "../../LiveContainerSwiftUI/Utilities/LCUtils.h"
+
 #import "PiPManager.h"
 #import "Localization.h"
 #import "LCSharedUtils.h"
+#import "../../LiveContainer/LCDeviceProfileCatalog.h"
 #import "utils.h"
+#import "../../LiveContainerSwiftUI/Utilities/LCUtils.h"
 
 
 #import "FoundationPrivate.h"
@@ -131,19 +132,54 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         NSString *entryPath = [containerPath stringByAppendingPathComponent:entry];
         if(![fm removeItemAtPath:entryPath error:&removeError] && removeError) {
             NSLog(@"[LC][StrictMode] Failed to remove %@ in container %@: %@", entry, dataUUID, removeError.localizedDescription);
+@property(nonatomic) BOOL isTerminating;
+@property(nonatomic) BOOL isRegisteredForSceneDiff;
+@property(nonatomic, readwrite) BOOL hasSpoofedViewport;
+@property(nonatomic, readwrite) CGSize emulatedViewportSize;
+@property(nonatomic, readwrite, nullable) NSString *emulatedViewportLabel;
         }
     }
     LCStrictEnsureContainerDirectoriesAtPath(containerPath);
 }
 
+static UIScreen *LCFallbackActiveScreen(void) {
+    UIScreen *fallbackScreen = nil;
+    for (UISceneSession *session in UIApplication.sharedApplication.openSessions) {
+        if (![session.scene isKindOfClass:UIWindowScene.class]) {
+            continue;
+        }
+        UIWindowScene *windowScene = (UIWindowScene *)session.scene;
+        if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+            return windowScene.screen;
+        }
+        if (!fallbackScreen) {
+            fallbackScreen = windowScene.screen;
+        }
+    }
+    return fallbackScreen;
+}
+
 @implementation AppSceneViewController
 
 
+    return [self initWithBundleId:bundleId dataUUID:dataUUID debugMode:NO delegate:delegate];
+}
+
+- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID debugMode:(BOOL)debugMode delegate:(id<AppSceneViewControllerDelegate>)delegate {
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID hostScene:(UIWindowScene *)hostScene delegate:(id<AppSceneViewControllerDelegate>)delegate {
     self = [super initWithNibName:nil bundle:nil];
+    if (!self) {
+        return nil;
+    }
+    if (bundleId.length == 0 || dataUUID.length == 0) {
+        NSError *error = [NSError errorWithDomain:@"LiveProcess" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Missing bundle identifier or container identifier."}];
+        [delegate appSceneVC:self didInitializeWithError:error];
+        return nil;
+    }
     self.delegate = delegate;
     self.dataUUID = dataUUID;
     self.bundleId = bundleId;
+    [self reloadSpoofedViewportSpecFromContainer];
     self.scaleRatio = 1.0;
     self.isAppTerminationCleanUpCalled = false;
     self.isNativeWindow = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode" ] == 1;
@@ -156,8 +192,8 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     // init extension
     NSError* error = nil;
     _extension = [NSExtension extensionWithIdentifier:LCUtils.liveProcessBundleIdentifier error:&error];
-    if(error) {
-        [delegate appSceneVC:self didInitializeWithError:error];
+    if(!_extension || error) {
+        [delegate appSceneVC:self didInitializeWithError:error ?: [NSError errorWithDomain:@"LiveProcess" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Failed to initialize LiveProcess extension."}]];
         return nil;
     }
     _extension.preferredLanguages = @[];
@@ -168,11 +204,13 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     NSMutableDictionary *userInfo = @{
         @"hostFBSIdentityToken": [@"UIScene:" stringByAppendingString:hostScene._FBSScene.identityToken.stringRepresentation],
         @"endpoint": LCMultitaskXPCService.sharedInstance.listener.endpoint,
-        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme,
+        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme ?: @"livecontainer",
         @"selected": _bundleId,
         @"selectedContainer": _dataUUID,
         @"bookmarks": bookmarks,
         @"lcHomePath": NSHomeDirectory(),
+        @"debugMode": @(debugMode),
+        @"debugStudioHosted": @(debugMode),
     }.mutableCopy;
     
     NSString* launchAppUrlScheme = [NSUserDefaults.standardUserDefaults stringForKey:@"launchAppUrlScheme"];
@@ -184,7 +222,9 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
         NSData* bookmarkData = [docURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
-        [bookmarks addObject:bookmarkData];
+        if(bookmarkData) {
+            [bookmarks addObject:bookmarkData];
+        }
     } else {
         bool isSharedApp = false;
         NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
@@ -230,6 +270,22 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
 //⭐️⭐️⭐️Force Landscape Mode + multitask mode
 - (BOOL)usesHostingControllerAPI {
     return self.hostingController != nil;
+}
+
+- (UIApplicationSceneClientSettings *)sceneClientSettings {
+    FBScene *scene = self.presenter.scene;
+    if(!self.isAppRunning || ![scene respondsToSelector:@selector(clientSettings)]) return nil;
+    return scene.clientSettings;
+}
+
+- (BOOL)clientPrefersStatusBarHidden {
+    UIApplicationSceneClientSettings *clientSettings = self.sceneClientSettings;
+    return [clientSettings respondsToSelector:@selector(statusBarHidden)] && clientSettings.statusBarHidden;
+}
+
+- (BOOL)clientPrefersHomeIndicatorAutoHidden {
+    UIApplicationSceneClientSettings *clientSettings = self.sceneClientSettings;
+    return [clientSettings respondsToSelector:@selector(homeIndicatorAutoHidden)] && clientSettings.homeIndicatorAutoHidden;
 }
 
 - (void)setUpAppPresenter {
@@ -354,6 +410,17 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         [self.presenter activate];
 
         self.contentView = [[UIView alloc] init];
+    if (self.emulatedViewportEnabled && self.hasSpoofedViewport) {
+        UIWindowScene *lcScene = self.view.window.windowScene;
+        UIInterfaceOrientation orientation;
+        if (@available(iOS 16.0, *)) {
+            orientation = lcScene.effectiveGeometry.interfaceOrientation;
+        } else {
+            orientation = lcScene.interfaceOrientation;
+        }
+        [self applyViewportLayoutForAvailableSize:self.view.bounds.size interfaceOrientation:orientation];
+        return;
+    }
         [self.contentView addSubview:self.presenter.presentationView];
         self.presenter.presentationView.autoresizingMask = UIViewAutoresizingNone;
         self.presenter.presentationView.translatesAutoresizingMaskIntoConstraints = YES;
@@ -609,68 +676,91 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         return;
     }
     _isAppTerminationCleanUpCalled = true;
+    self.isTerminating = YES;
     [self invalidateChildProcessAssertions];
     dispatch_async(dispatch_get_main_queue(), ^{
+        [self unregisterHostSceneDiffAction];
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
+            self.sceneID = nil;
         }
-        if(self.usesHostingControllerAPI) {
-            if(@available(iOS 17.0, *)) {
-                [self.hostingController invalidate];
-                [self.hostingController.sceneViewController removeFromParentViewController];
-                self.hostingController = nil;
-            }
-        } else if(self.presenter){
-            [self.presenter deactivate];
-            [self.presenter invalidate];
+        if(self.hostingController) {
+            [self.hostingController invalidate];
+            [self.hostingController.sceneViewController willMoveToParentViewController:nil];
+            [self.hostingController.sceneViewController.view removeFromSuperview];
+            [self.hostingController.sceneViewController removeFromParentViewController];
+            self.hostingController = nil;
         }
+        self.contentView = nil;
         self.presenter = nil;
+
+        [LCSharedUtils wipeStrictContainerForDataUUIDIfNeeded:self.dataUUID];
         
         LCStrictAutoWipeContainerForDataUUIDIfNeeded(self.dataUUID);
         
-        [self.delegate appSceneVCAppDidExit:self];
+        id<AppSceneViewControllerDelegate> delegate = self.delegate;
+        self.delegate = nil;
+        [delegate appSceneVCAppDidExit:self];
         [MultitaskManager unregisterMultitaskContainerWithContainer:self.dataUUID];
     });
 }
 
 - (void)setBackgroundNotificationEnabled:(bool)enabled {
-    if(self.usesHostingControllerAPI) {
-        /// Issue with new API: FBSSceneObserver takes priority over to send UIApplicationWillResignActiveNotification regressed #942,
-        /// so here we make it foreground (UIApplicationDidBecomeActiveNotification) again.
-        [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.foreground = YES;
-            settings.deactivationReasons = 0;
-        }];
-        return;
-    }
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    if(enabled) {
-        // Re-add UIApplicationDidEnterBackgroundNotification
-        [center addObserver:self.extension selector:@selector(_hostDidEnterBackgroundNote:) name:UIApplicationDidEnterBackgroundNotification object:UIApp];
-        [center addObserver:self.extension selector:@selector(_hostWillResignActiveNote:) name:UIApplicationWillResignActiveNotification object:UIApp];
-    } else {
-        // Remove UIApplicationDidEnterBackgroundNotification so apps like YouTube can continue playing video
-        [center removeObserver:self.extension name:UIApplicationDidEnterBackgroundNotification object:UIApp];
-        [center removeObserver:self.extension name:UIApplicationWillResignActiveNotification object:UIApp];
-    }
+    (void)enabled;
+    // Keep the hosted scene foregrounded so FBSSceneObserver does not push unwanted resign-active transitions
+    [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.foreground = YES;
+        settings.deactivationReasons = 0;
+    }];
 }
 
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {
-        if(self.sceneID) {
-            [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
+        [self unregisterHostSceneDiffAction];
+        if (!self.isAppRunning || self.isTerminating || self.isAppTerminationCleanUpCalled) {
+            self.delegate = nil;
         }
-        self.delegate = nil;
+    } else if (!self.isTerminating && !self.isAppTerminationCleanUpCalled) {
+        self.hostScene = newWindow.windowScene;
+        if (self.sceneID && self.hostScene && !self.isRegisteredForSceneDiff) {
+            [self.hostScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+            self.isRegisteredForSceneDiff = YES;
+        }
+    }
+}
+
+- (void)dealloc {
+    UIWindowScene *hostScene = _hostScene;
+    NSString *sceneID = _sceneID;
+    _hostScene = nil;
+    _isRegisteredForSceneDiff = NO;
+    if (hostScene && sceneID) {
+        if ([NSThread isMainThread]) {
+            [hostScene _unregisterSettingsDiffActionArrayForKey:sceneID];
+        } else {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [hostScene _unregisterSettingsDiffActionArrayForKey:sceneID];
+            });
+        }
     }
 }
 
 - (void)openURLScheme:(NSString *)urlString {
+    if (urlString.length == 0) {
+        return;
+    }
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        return;
+    }
     [self.presenter.scene updateSettingsWithTransitionBlock:^(id settings) {
         // pull from UserDefaults.standard.setValue(launchURLStr, forKey: "launchAppUrlScheme")
         UIApplicationSceneTransitionContext *context = [UIApplicationSceneTransitionContext new];
-        NSURL *url = [NSURL URLWithString:urlString];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
         context.payload = @{UIApplicationLaunchOptionsURLKey: urlString};
+#pragma clang diagnostic pop
         context.actions = [NSSet setWithObject:[[UIOpenURLAction alloc] initWithURL:url]];
         return context;
     }];
@@ -724,31 +814,36 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
 
     RBSTarget *target = [RBSTargetClass targetWithPid:pid];
 
-    // Request foreground visibility — this grants rendering/display link access
-    NSMutableArray *attributes = [NSMutableArray array];
-
-    // Try various domain attributes that grant rendering access
+    // Request foreground visibility — this grants rendering/display link access.
+    // Newer iOS versions reject domain/name pairs they have no plist for ("Could not find plist
+    // for domain attribute"), and one rejected attribute used to fail the whole assertion, so
+    // the process never got foreground/GPU priority. Try the attributes together first, then
+    // each on its own, and keep whichever the system accepts.
     id fgAttr = [RBSDomainAttributeClass attributeWithDomain:@"com.apple.frontboard.visibility"
                                                         name:@"Foreground"];
-    if (fgAttr) [attributes addObject:fgAttr];
-
     id gpuAttr = [RBSDomainAttributeClass attributeWithDomain:@"com.apple.common"
                                                          name:@"UserInteractiveNonFocal"];
-    if (gpuAttr) [attributes addObject:gpuAttr];
 
-    if (attributes.count == 0) return;
+    NSMutableArray<NSArray *> *attempts = [NSMutableArray array];
+    if (fgAttr && gpuAttr) [attempts addObject:@[fgAttr, gpuAttr]];
+    if (fgAttr) [attempts addObject:@[fgAttr]];
+    if (gpuAttr) [attempts addObject:@[gpuAttr]];
+    if (attempts.count == 0) return;
 
-    RBSAssertion *assertion = [[RBSAssertionClass alloc] initWithExplanation:explanation
-                                                                     target:target
-                                                                 attributes:attributes];
-    NSError *error = nil;
-    BOOL acquired = [assertion acquireWithError:&error];
-    if (acquired) {
-        [self.childProcessAssertions addObject:assertion];
-        NSLog(@"[LiveContainer] Foreground assertion acquired for pid %d", pid);
-    } else {
-        NSLog(@"[LiveContainer] Failed to acquire assertion for pid %d: %@", pid, error);
+    NSError *lastError = nil;
+    for (NSArray *attributes in attempts) {
+        RBSAssertion *assertion = [[RBSAssertionClass alloc] initWithExplanation:explanation
+                                                                         target:target
+                                                                     attributes:attributes];
+        NSError *error = nil;
+        if ([assertion acquireWithError:&error]) {
+            [self.childProcessAssertions addObject:assertion];
+            NSLog(@"[LiveContainer] Foreground assertion acquired for pid %d (%lu attribute(s))", pid, (unsigned long)attributes.count);
+            return;
+        }
+        lastError = error;
     }
+    NSLog(@"[LiveContainer] Failed to acquire assertion for pid %d: %@", pid, lastError);
 }
 
 - (NSArray<NSNumber *> *)findChildProcessesOfPid:(pid_t)parentPid {

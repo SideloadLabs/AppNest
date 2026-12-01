@@ -8,8 +8,9 @@
 import Foundation
 import AppIntents
 import OSLog
+import os
 
-enum SideStoreIntentError: LocalizedError {
+enum SideStoreIntentError: LocalizedError, Sendable {
     case typeNotFound(String)
     case typeIsNotAppIntent(String)
 

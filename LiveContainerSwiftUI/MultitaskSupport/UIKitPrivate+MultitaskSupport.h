@@ -232,6 +232,12 @@ static inline BOOL LCForceLandscapeModeEnabled(NSString *appId) {
 
 @interface FBScene (a)
 - (UIApplicationSceneSettings*)settings;
+- (UIApplicationSceneClientSettings*)clientSettings;
+@end
+
+@interface UIApplicationSceneClientSettings(Multitask)
+- (BOOL)statusBarHidden;
+- (BOOL)homeIndicatorAutoHidden;
 @end
 
 @interface UIMutableApplicationSceneSettings(Multitask)

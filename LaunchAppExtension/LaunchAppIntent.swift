@@ -6,12 +6,43 @@
 //
 
 import AppIntents
+import Foundation
 import UIKit
 
-private struct LaunchAppExtensionError: LocalizedError {
+private struct LaunchAppExtensionError: LocalizedError, CustomLocalizedStringResourceConvertible, Sendable {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+    var localizedStringResource: LocalizedStringResource { LocalizedStringResource(stringLiteral: message) }
+}
+
+private actor LaunchExtensionCoordinator {
+    static let shared = LaunchExtensionCoordinator()
+    private var ext: NSExtension?
+
+    func openURL(launchURL: URL, classicMode: UInt?) async throws {
+        let extensionInstance: NSExtension
+        if let existing = ext {
+            extensionInstance = existing
+        } else {
+            do {
+                let baseID = ((Bundle.main.bundleIdentifier ?? "") as NSString).deletingPathExtension as NSString
+                let created = try NSExtension(identifier: baseID.appendingPathExtension("ShareExtension"))
+                ext = created
+                extensionInstance = created
+            } catch {
+                NSLog("Failed to start extension \(error)")
+                throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
+            }
+        }
+        var launchOptions: [String: Any] = ["url": launchURL]
+        if let classicMode {
+            launchOptions["classicMode"] = classicMode
+        }
+        let extensionItem = NSExtensionItem()
+        extensionItem.userInfo = launchOptions
+        await extensionInstance.beginRequest(withInputItems: [extensionItem])
+    }
 }
 
 struct LaunchAppIntent: AppIntent {
@@ -20,11 +51,8 @@ struct LaunchAppIntent: AppIntent {
     static var description: IntentDescription { "This action directly launches an app in normal mode in LiveContainer. To get the launch URL, open LiveContainer, hold the app, tap \"Add to Home Screen\" -> \"Copy Launch URL\"" }
     @Parameter(title: "Launch URL")
     var launchURL: URL
-    
-    static var bookmarkResolved = false
-    static var ext: NSExtension? = nil
 
-    func forEachInstalledLC(schemes: [String] = LCSharedUtils.lcUrlSchemes(), isFree: Bool, block: (String, inout Bool) -> Void) {
+    func forEachInstalledLC(schemes: [String] = LCSharedUtils.lcUrlSchemes() ?? [], isFree: Bool, block: (String, inout Bool) -> Void) {
         for scheme in schemes {
             // Check if the app is installed
             guard let url = URL(string: "\(scheme)://"),
@@ -49,7 +77,7 @@ struct LaunchAppIntent: AppIntent {
     func firstFreeInstalledLC(preferredScheme: String?) -> String? {
         var schemeToLaunch: String? = nil
         
-        var schemes = LCSharedUtils.lcUrlSchemes()!
+        var schemes = LCSharedUtils.lcUrlSchemes() ?? []
         if let preferredScheme {
             schemes.removeAll { $0 == preferredScheme }
             schemes.insert(preferredScheme, at: 0)
@@ -62,21 +90,8 @@ struct LaunchAppIntent: AppIntent {
         return schemeToLaunch
     }
 
-    func openURL(launchOptions: [String: Any]) async throws {
-        var ext : NSExtension? = Self.ext
-        if ext == nil {
-            do {
-                ext = try NSExtension(identifier: ((Bundle.main.bundleIdentifier! as NSString).deletingPathExtension as NSString).appendingPathExtension("ShareExtension") )
-                Self.ext = ext
-            } catch {
-                NSLog("Failed to start extension \(error)")
-                throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
-            }
-            
-        }
-        let extensionItem = NSExtensionItem()
-        extensionItem.userInfo = launchOptions
-        await ext?.beginRequest(withInputItems: [extensionItem])
+    func openURL(launchURL: URL, classicMode: UInt? = nil) async throws {
+        try await LaunchExtensionCoordinator.shared.openURL(launchURL: launchURL, classicMode: classicMode)
     }
     
     func perform() async throws -> some IntentResult {
@@ -95,6 +110,7 @@ struct LaunchAppIntent: AppIntent {
         
         guard
             let appGroupId = LCSharedUtils.appGroupID(),
+            appGroupId != "Unknown",
             let lcSharedDefaults = UserDefaults(suiteName: appGroupId)
         else {
             throw LaunchAppExtensionError("lcSharedDefaults failed to initialize, because no app group was found. Did you sign LiveContainer correctly?")
@@ -104,7 +120,7 @@ struct LaunchAppIntent: AppIntent {
             lcSharedDefaults.set("livecontainer", forKey: "LCLaunchExtensionScheme")
             lcSharedDefaults.set("builtinSideStore", forKey: "LCLaunchExtensionBundleID")
             lcSharedDefaults.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-            try await openURL(launchOptions: ["url": launchURL])
+            try await openURL(launchURL: launchURL)
             return .result()
         }
         
@@ -122,8 +138,14 @@ struct LaunchAppIntent: AppIntent {
         
         for queryItem in components.queryItems ?? [] {
             if queryItem.name == "bundle-name", let bundleId1 = queryItem.value {
+                guard Self.isSafeContainerFolderName(bundleId1) else {
+                    throw LaunchAppExtensionError("Invalid bundle-name parameter.")
+                }
                 bundleId = bundleId1
             } else if queryItem.name == "container-folder-name", let containerName1 = queryItem.value {
+                guard Self.isSafeContainerFolderName(containerName1) else {
+                    throw LaunchAppExtensionError("Invalid container-folder-name parameter.")
+                }
                 containerName = containerName1
             } else if queryItem.name == "jit", let forceJIT1 = queryItem.value {
                 if forceJIT1 == "true" {
@@ -141,55 +163,35 @@ struct LaunchAppIntent: AppIntent {
         guard let bundleId else {
             throw LaunchAppExtensionError("No bundle-name parameter found.")
         }
-                
-        // resolve private Documents bookmark
-        if !Self.bookmarkResolved, let bookmarkData = lcSharedDefaults.data(forKey: "LCLaunchExtensionPrivateDocBookmark") {
-            var isStale = false
-            do {
-                let url = try URL(resolvingBookmarkData: bookmarkData, bookmarkDataIsStale: &isStale)
-                let access = url.startAccessingSecurityScopedResource()
-                if access {
-                    setenv("LC_HOME_PATH", (url.deletingLastPathComponent().path as NSString).utf8String, 1)
-                } else {
-                    print("Failed to startAccessingSecurityScopedResource")
-                    lcSharedDefaults.set(nil, forKey: "LCLaunchExtensionPrivateDocBookmark")
-                }
-            } catch {
-                print("Failed to resolve bookmark")
-                lcSharedDefaults.set(nil, forKey: "LCLaunchExtensionPrivateDocBookmark")
-            }
-            Self.bookmarkResolved = true
 
-        }
-        
-        // launch app
+        // Look up read-only launch catalog published by primary LiveContainer (no private Documents access needed).
         var isSharedApp = false
-        let appBundle = LCSharedUtils.findBundle(withBundleId: bundleId, isSharedAppOut: &isSharedApp)
-        guard let appBundle else {
-            // app bundle cannot be found, we pass the url as-is in case it can only be handled by lc1
-            try await openURL(launchOptions: ["url": launchURL])
+        var catalogEntry: [String: Any]? = (lcSharedDefaults.dictionary(forKey: "LCLaunchAppCatalog")?[bundleId] as? [String: Any])
+        if let catalogEntry {
+            isSharedApp = catalogEntry["isShared"] as? Bool ?? false
+        } else if let sharedBundle = LCSharedUtils.findBundle(withBundleId: bundleId, isSharedAppOut: &isSharedApp),
+                  isSharedApp,
+                  let appInfoURL = sharedBundle.url(forResource: "LCAppInfo", withExtension: "plist"),
+                  let data = try? Data(contentsOf: appInfoURL),
+                  let rawDict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+            catalogEntry = rawDict
+        }
+
+        guard let catalogEntry else {
+            // App metadata is not in shared catalog; forward the URL cleanly to primary LiveContainer.
+            try await openURL(launchURL: launchURL)
             return .result()
         }
-        
-        // check if the app is locked/hidden/require JIT, if so we don't directly set keys in lcSharedDefaults
-        let appInfoURL = appBundle.url(forResource: "LCAppInfo", withExtension: "plist")
-        guard let appInfoURL else {
-            throw LaunchAppExtensionError("Failed to find AppInfo!")
-        }
 
-        let appInfo = try PropertyListSerialization.propertyList(from: try Data(contentsOf: appInfoURL), format: nil)
-        guard let appInfo = appInfo as? [String:Any] else {
-            throw LaunchAppExtensionError("Failed to load AppInfo!")
-        }
-        let isHiden = appInfo["isHidden"] as? Bool ?? false
-        let isLocked = appInfo["isLocked"] as? Bool ?? false
-        let isJITNeeded = appInfo["isJITNeeded"] as? Bool ?? false
-        
-        
+        let isHiden = catalogEntry["isHidden"] as? Bool ?? false
+        let isLocked = catalogEntry["isLocked"] as? Bool ?? false
+        let isJITNeeded = catalogEntry["isJITNeeded"] as? Bool ?? false
+
         var schemeToLaunch: String? = nil
         // if containerName is not specified, use LCDataUUID as default
-        if containerName == nil {
-            containerName = appInfo["LCDataUUID"] as? String
+        if containerName == nil, let defaultContainer = catalogEntry["LCDataUUID"] as? String,
+           Self.isSafeContainerFolderName(defaultContainer) {
+            containerName = defaultContainer
         }
         
         var newLaunch = false
@@ -214,11 +216,12 @@ struct LaunchAppIntent: AppIntent {
 
         guard let schemeToLaunch else {
             // no free lc, we just open the lc1 and let the user to decide what to do
-            try await openURL(launchOptions: ["url": launchURL])
+            try await openURL(launchURL: launchURL)
             return .result()
         }
         
-        if newLaunch && !forceJIT && !isHiden && !isLocked && !isJITNeeded {
+        let willDirectLaunch = newLaunch && !forceJIT && !isHiden && !isLocked && !isJITNeeded
+        if willDirectLaunch {
             lcSharedDefaults.set(schemeToLaunch, forKey: "LCLaunchExtensionScheme")
             lcSharedDefaults.set(bundleId, forKey: "LCLaunchExtensionBundleID")
             lcSharedDefaults.set(containerName, forKey: "LCLaunchExtensionContainerName")
@@ -231,14 +234,23 @@ struct LaunchAppIntent: AppIntent {
             throw LaunchAppExtensionError("unable to construct new url")
         }
 
-        var launchOptions: [String: Any] = ["url": newURL]
-        if allowClassicMode {
-            let cachedClassicMode = (appInfo["classicMode"] as? Bool ?? false)
-                ? ((appInfo["LCClassicModeCache"] as? [String: Any])?["defaultClassicMode"] as? NSNumber)?.uintValue ?? 0
-                : 0
-            launchOptions["classicMode"] = cachedClassicMode
+        let classicMode: UInt?
+        if allowClassicMode && (!newLaunch || willDirectLaunch) {
+            if let directDefault = catalogEntry["defaultClassicMode"] as? NSNumber {
+                classicMode = (catalogEntry["classicMode"] as? Bool ?? false) ? directDefault.uintValue : 0
+            } else {
+                classicMode = (catalogEntry["classicMode"] as? Bool ?? false)
+                    ? ((catalogEntry["LCClassicModeCache"] as? [String: Any])?["defaultClassicMode"] as? NSNumber)?.uintValue ?? 0
+                    : 0
+            }
+        } else {
+            classicMode = nil
         }
-        try await openURL(launchOptions: launchOptions)
+        try await openURL(launchURL: newURL, classicMode: classicMode)
         return .result()
+    }
+
+    private static func isSafeContainerFolderName(_ value: String) -> Bool {
+        !value.isEmpty && value != "." && value != ".." && !value.contains("/") && !value.contains("\0")
     }
 }

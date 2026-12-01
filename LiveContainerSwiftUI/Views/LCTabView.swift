@@ -14,6 +14,7 @@ struct LCTabView: View {
     @State var errorInfo = ""
     
     @EnvironmentObject var sharedModel : SharedModel
+    @ObservedObject private var theme = LCTheme.shared
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
@@ -45,7 +46,7 @@ struct LCTabView: View {
                     if DataManager.shared.model.multiLCStatus != 2 {
                         sourcesView
                             .tabItem {
-                                Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                                Label("lc.tabView.sources".loc, systemImage: "books.vertical.fill")
                             }
                             .tag(LCTabIdentifier.sources)
                     }
@@ -57,13 +58,13 @@ struct LCTabView: View {
                     if DataManager.shared.model.multiLCStatus != 2 {
                         LCTweaksView()
                             .tabItem{
-                                Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                                Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver.fill")
                             }
                             .tag(LCTabIdentifier.tweaks)
                     }
                     LCUpdatesView()
                         .tabItem {
-                            Label("lc.tabView.updates".loc, systemImage: "arrow.down.circle")
+                            Label("lc.tabView.updates".loc, systemImage: "arrow.down.circle.fill")
                         }
                         .tag(LCTabIdentifier.updates)
                     
@@ -74,6 +75,15 @@ struct LCTabView: View {
                         .tag(LCTabIdentifier.settings)
                 }
         }
+        .onAppear {
+            let appearance = UITabBarAppearance()
+            appearance.configureWithDefaultBackground()
+            UITabBar.appearance().standardAppearance = appearance
+            if #available(iOS 15.0, *) {
+                UITabBar.appearance().scrollEdgeAppearance = appearance
+            }
+        }
+
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -96,7 +106,7 @@ struct LCTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .navigationBarLeading) {
                         if #available(iOS 16.0, *) {
                             if let log = UserDefaults.lcShared().url(forKey: "LC32BitTranslationLayerLogFile") {
                                 ShareLink(item: log)
@@ -109,7 +119,7 @@ struct LCTabView: View {
                             }
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .navigationBarTrailing) {
                         Button("lc.common.ok".loc, action: {
                             crashReportShow = false
                         })
@@ -157,6 +167,13 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
+        if LCSharedUtils.handleReturnToLibraryURL(url) {
+            sharedModel.selectedTab = .apps
+            if #available(iOS 16.0, *) {
+                MultitaskDockManager.shared.minimizeAllWindows()
+            }
+            return
+        }
         repeat {
             if url.isFileURL {
                 sharedModel.selectedTab = .apps

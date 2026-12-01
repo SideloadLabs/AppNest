@@ -84,7 +84,7 @@ static id SSSceneObserver;
 
 + (NSBundle*)hook_realMainBundle {
     if (!NSUserDefaults.isLiveProcess) return NSUserDefaults.lcMainBundle;
-    
+
     static NSBundle* lcAppBundle = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -109,13 +109,13 @@ void (*SideStoreMyAppsViewController_orig_viewDidload)(UICollectionViewControlle
 void SideStoreMyAppsViewController_hook_viewDidload(UICollectionViewController* self, SEL cmd) {
     if(!SideStoreMyAppsViewController_orig_viewDidload) return;
     SideStoreMyAppsViewController_orig_viewDidload(self, cmd);
-    
+
     UIImage *escapeImage = [UIImage systemImageNamed:@"escape"];
     UIBarButtonItem *escapeItem = [[UIBarButtonItem alloc] initWithImage:escapeImage
                                                                    style:UIBarButtonItemStylePlain
                                                                   target:self
                                                                   action:@selector(escapeButtonTapped:)];
-        
+
     NSMutableArray* oldToolBarItems = [self.navigationItem.leftBarButtonItems mutableCopy];
     [oldToolBarItems addObject:escapeItem];
     self.navigationItem.leftBarButtonItems = oldToolBarItems;
@@ -127,22 +127,20 @@ void SideStoreMyAppsViewController_hook_escapeButtonTapped(UICollectionViewContr
 
 
 
-
-
 static void SSInstallVersionWindow(UIWindowScene *windowScene)
 {
     NSString *identifier = windowScene.session.persistentIdentifier;
     if (identifier.length == 0 || SSVersionWindows[identifier] != nil) {
         return;
     }
-    
-    
+
+
     NSString* LCVersion = [NSString stringWithFormat:@"%@-%@",
                          NSUserDefaults.lcMainBundle.infoDictionary[@"CFBundleShortVersionString"],
                          NSUserDefaults.lcMainBundle.infoDictionary[@"LCVersionInfo"]];
-    
+
     NSString* SSVersion = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    
+
     NSString *osVersion = [[UIDevice currentDevice] systemVersion];
     size_t size = 32;
     char iosBuild[32];
@@ -159,11 +157,11 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
     versionLabel.text = allVersionString;
     versionLabel.numberOfLines = 0;
     versionLabel.lineBreakMode = NSLineBreakByWordWrapping;
-    
+
     UIViewController *rootController = [[UIViewController alloc] init];
     rootController.view.backgroundColor = UIColor.clearColor;
     [rootController.view addSubview:versionLabel];
-    
+
     if(windowScene.keyWindow.safeAreaInsets.bottom == 0) {
         // old devices with no bottom safe area
         [NSLayoutConstraint activateConstraints:@[
@@ -198,18 +196,17 @@ void installSideStoreHooks(void) {
     swizzleClassMethod(NSBundle.class, @selector(storeAppBundleIdentifier), @selector(hook_storeAppBundleIdentifier));
     swizzle(NSBundle.class, @selector(altstoreAppGroup), @selector(hook_altstoreAppGroup));
     swizzleClassMethod(NSBundle.class, @selector(realMainBundle), @selector(hook_realMainBundle));
-    
     // replace altStoreSourceURL
     Method altStoreSourceURLMethod = class_getClassMethod(PrivClass(Source), @selector(altStoreSourceURL));
     method_setImplementation(altStoreSourceURLMethod, (IMP)SideStoreSource_hook_altStoreSourceURL);
-    
+
     if (!NSUserDefaults.isLiveProcess) {
         // add escape button
         Method viewDidLoadMethod = class_getInstanceMethod(PrivClass(MyAppsViewController), @selector(viewDidLoad));
         SideStoreMyAppsViewController_orig_viewDidload = (void (*)(UICollectionViewController *, SEL))method_getImplementation(viewDidLoadMethod);
         method_setImplementation(viewDidLoadMethod, (IMP)SideStoreMyAppsViewController_hook_viewDidload);
         class_addMethod(PrivClass(MyAppsViewController), @selector(escapeButtonTapped:), (IMP)SideStoreMyAppsViewController_hook_escapeButtonTapped, "v@:@");
-        
+
         // add version number
         SSVersionWindows = [NSMutableDictionary dictionary];
 
@@ -219,16 +216,16 @@ void installSideStoreHooks(void) {
                                                          queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(NSNotification *notification) {
             UIScene *scene = notification.object;
-            
+
             if ([scene isKindOfClass:UIWindowScene.class]) {
                 SSInstallVersionWindow((UIWindowScene *)scene);
             }
         }];
-        
-        
-        
+
+
+
     }
-    
+
 
 }
 #pragma clang diagnostic pop

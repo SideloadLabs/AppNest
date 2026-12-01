@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+@MainActor
 protocol LCSelectContainerViewDelegate {
     func addContainers(containers: Set<String>)
 }
@@ -20,7 +21,7 @@ struct LCSelectContainerView : View{
     @EnvironmentObject private var sharedModel : SharedModel
     
     var body: some View {
-        NavigationView {
+        LCNavStack {
             List(selection: $multiSelection) {
                 ForEach(unusedContainers, id: \.folderName) { container in
                     VStack(alignment: .leading) {
@@ -73,6 +74,7 @@ struct LCSelectContainerView : View{
         do {
             let fm = FileManager.default
             try fm.createDirectory(at: LCPath.dataPath, withIntermediateDirectories: true)
+            LCPath.reconcileBackupPolicy()
             let dataDirs = try fm.contentsOfDirectory(atPath: LCPath.dataPath.path)
             for dataDir in dataDirs {
                 let dataDirUrl = LCPath.dataPath.appendingPathComponent(dataDir)

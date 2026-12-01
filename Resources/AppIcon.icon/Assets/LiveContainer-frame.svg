@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>LiveContainer frame - four pinwheel plates</title>
+  <g fill="#5DB1F9">
+    <rect x="212" y="207" width="133" height="484" rx="36"/>
+    <rect x="350" y="207" width="485" height="128" rx="36"/>
+    <rect x="702" y="340" width="133" height="490" rx="36"/>
+    <rect x="212" y="696" width="485" height="134" rx="36"/>
+  </g>
+</svg>

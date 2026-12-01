@@ -19,12 +19,12 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 
 
 @interface LCAppInfo : NSObject {
-    NSMutableDictionary* _info;
-    NSMutableDictionary* _infoPlist;
-    NSString* _bundlePath;
+    NSMutableDictionary * _Null_unspecified _info;
+    NSMutableDictionary * _Null_unspecified _infoPlist;
+    NSString * _Null_unspecified _bundlePath;
 }
 
-@property NSString* relativeBundlePath;
+@property (null_unspecified) NSString* relativeBundlePath;
 @property bool isShared;
 @property bool isJITNeeded;
 @property bool helperProcessesSupport;
@@ -47,6 +47,7 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 @property bool fixFilePickerNew;
 @property bool fixLocalNotification;
 @property bool fixBackgroundTaskIdentifiers;
+@property bool enableBackgroundKeepAlive;
 @property bool doUseLCBundleId;
 @property NSString* selectedLanguage;
 @property NSString* dataUUID;

@@ -8,7 +8,7 @@
 import LocalAuthentication
 
 extension LCUtils {
-    public static let appGroupUserDefault = UserDefaults.init(suiteName: LCSharedUtils.appGroupID()) ?? UserDefaults.standard
+    public static let appGroupUserDefault = UserDefaults.lcShared() ?? UserDefaults.init(suiteName: LCSharedUtils.appGroupID()) ?? UserDefaults.standard
     
     public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
         guard LCSharedUtils.certificatePassword() != nil else {
@@ -178,28 +178,26 @@ extension LCUtils {
         }
     }
     
-    public static func removeAppKeychain(dataUUID label: String) {
-        [kSecClassGenericPassword, kSecClassInternetPassword, kSecClassCertificate, kSecClassKey, kSecClassIdentity].forEach {
-          let status = SecItemDelete([
-            kSecClass as String: $0,
-            "alis": label,
-          ] as CFDictionary)
-          if status != errSecSuccess && status != errSecItemNotFound {
-              //Error while removing class $0
-              NSLog("[LC] Failed to find keychain items: \(status)")
-          }
-        }
+    public static func removeAppKeychain(
+        dataUUID label: String,
+        keychainGroupId: Int = -1,
+        wipeEntireGroup: Bool = false
+    ) {
+        LCSharedUtils.removeKeychainItems(
+            forContainerUUID: label,
+            keychainGroupId: keychainGroupId,
+            wipeEntireGroup: wipeEntireGroup
+        )
     }
     
     public static func forEachInstalledLC(isFree: Bool, block: (String, inout Bool) -> Void) {
-        for scheme in LCSharedUtils.lcUrlSchemes() {
+        for scheme in (LCSharedUtils.lcUrlSchemes() ?? []) {
             if scheme == UserDefaults.lcAppUrlScheme() {
                 continue
             }
             
             // Check if the app is installed
-            guard let url = URL(string: "\(scheme)://"),
-                  UIApplication.shared.canOpenURL(url) else {
+            guard LCUtils.isAppSchemeInstalled(scheme) else {
                 continue
             }
             
@@ -216,8 +214,9 @@ extension LCUtils {
             }
         }
     }
-    
-    public static func askForJIT(withScript script: String? = nil, appName: String? = nil, classicMode: UInt = 0, onServerMessage: ((String) -> Void)? = nil) async -> Bool {
+
+    @MainActor
+    public static func askForJIT(withScript script: String? = nil, appName: String? = nil, classicMode: UInt = 0, onServerMessage: (@MainActor (String) -> Void)? = nil) async -> Bool {
         // if LiveContainer is installed by TrollStore
         let tsPath = "\(Bundle.main.bundlePath)/../_TrollStore"
         if (access((tsPath as NSString).utf8String, 0) == 0) {
@@ -305,12 +304,15 @@ extension LCUtils {
             }
         } else if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
             guard let appName else { onServerMessage?("Unable to get App Name, Please try again."); return false }
-            var launchURLStr = "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(appName)"
-
+            let queryValueAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?"))
+            let encodedAppName = appName.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? appName
+            var launchURLStr = "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(encodedAppName)"
+            
             if let script = script, !script.isEmpty {
-                launchURLStr += "&script=\(script)"
+                let encodedScript = script.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? script
+                launchURLStr += "&script=\(encodedScript)"
             }
-
+            
 
             if jitEnabler == .StosDebugLC {
                 let encodedStr = Data(launchURLStr.utf8).base64EncodedString()
@@ -373,10 +375,12 @@ extension LCUtils {
             }
             
         } else if jitEnabler == .StikJIT || jitEnabler == .StikJITLC {
+            let queryValueAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?"))
             var launchURLStr = "stikjit://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)"
 
             if let script = script, !script.isEmpty {
-                launchURLStr += "&script-data=\(script)"
+                let encodedScript = script.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? script
+                launchURLStr += "&script-data=\(encodedScript)"
             }
             let launchURL : URL
             if jitEnabler == .StikJITLC {
@@ -540,11 +544,16 @@ extension LCUtils {
         }
     }
     
+    @MainActor
     static func openSideStore(delegate: LCAppModelDelegate? = nil, urlStr: String? = nil) {
         let sideStoreApp = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared, delegate: delegate)
         
-        Task {
-            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+        Task { @MainActor in
+            do {
+                try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+            } catch {
+                NSLog("[LC] Failed to run SideStore: \(error)")
+            }
         }
     }
 }

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>LiveContainer screws</title>
+  <g fill="#FFFFFF">
+    <circle cx="278" cy="272" r="21"/>
+    <circle cx="769" cy="272" r="21"/>
+    <circle cx="278" cy="763" r="21"/>
+    <circle cx="769" cy="763" r="21"/>
+  </g>
+</svg>

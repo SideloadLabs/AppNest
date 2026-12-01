@@ -108,12 +108,12 @@ Text(errorInfo)
 .frame(maxWidth: .infinity)
 .padding(.horizontal)
 .toolbar {
-ToolbarItem(placement: .topBarLeading) {
+ToolbarItem(placement: .navigationBarLeading) {
 Button("lc.common.copy".loc, action: {
 copyError()
 })
 }
-ToolbarItem(placement: .topBarTrailing) {
+ToolbarItem(placement: .navigationBarTrailing) {
 Button("lc.common.ok".loc, action: {
 crashReportShow = false
 })

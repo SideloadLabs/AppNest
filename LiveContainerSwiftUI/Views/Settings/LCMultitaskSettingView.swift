@@ -167,7 +167,10 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
+    @AppStorage("LCAutoHideMultitaskDock", store: LCUtils.appGroupUserDefault) var autoHideDock: Bool = false
+    @AppStorage("LCAutoHideMultitaskDockDelay", store: LCUtils.appGroupUserDefault) var autoHideDockDelay: Double = 3.0
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
+    @AppStorage("LCMultitaskEmulateSpoofViewport", store: LCUtils.appGroupUserDefault) var emulateSpoofViewport = false
     
     var body: some View {
         List {
@@ -183,7 +186,15 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $launchInMultitaskMode) {
                     Text("lc.settings.autoLaunchInMultitaskMode".loc)
                 }
-                
+                Toggle(isOn: $skipTerminatedScreen) {
+                    Text("lc.settings.skipTerminatedScreen".loc)
+                }
+                if skipTerminatedScreen {
+                    Toggle(isOn: $restartTerminatedApp) {
+                        Text("lc.settings.restartTerminatedApp".loc)
+                    }
+                }
+
                 if multitaskMode == .virtualWindow {
                     Toggle(isOn: $launchMultitaskMaximized) {
                         Text("lc.settings.launchMultitaskMaximized".loc)
@@ -195,14 +206,6 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
-                    }
-                    Toggle(isOn: $skipTerminatedScreen) {
-                        Text("lc.settings.skipTerminatedScreen".loc)
-                    }
-                    if skipTerminatedScreen {
-                        Toggle(isOn: $restartTerminatedApp) {
-                            Text("lc.settings.restartTerminatedApp".loc)
-                        }
                     }
                     //⭐️⭐️⭐️⤵️
                     ToolbarModePicker()
@@ -217,6 +220,14 @@ struct LCMultitaskSettingView: View {
                         Text("lc.settings.redirectURLToHost".loc)
                     }
 
+                }
+                Toggle(isOn: $emulateSpoofViewport) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("lc.settings.emulateSpoofViewport".loc)
+                        Text("lc.settings.emulateSpoofViewportDesc".loc)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             
@@ -238,6 +249,31 @@ struct LCMultitaskSettingView: View {
                 .padding(.vertical, 4)
                 Toggle(isOn: $hideCollapsedDock) {
                     Text("lc.settings.hideCollapsedDock".loc)
+                }
+                Toggle(isOn: $autoHideDock) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("lc.settings.autoHideDock".loc)
+                        Text("lc.settings.autoHideDockDesc".loc)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if autoHideDock {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("lc.settings.autoHideDockDelay".loc)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(Int(autoHideDockDelay))s")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $autoHideDockDelay, in: 1...10, step: 1) {
+                            Text("lc.settings.autoHideDockDelay".loc)
+                        }
+                        .tint(.accentColor)
+                    }
+                    .padding(.vertical, 4)
                 }
             }
         }

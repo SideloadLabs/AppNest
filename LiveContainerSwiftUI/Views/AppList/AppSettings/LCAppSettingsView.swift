@@ -1851,10 +1851,12 @@ extension AVAssetExportSession.Status {
 
 struct LCAppSettingsView: View {
 
-    @State private var documentPickerCoordinator = DocumentPickerCoordinator()
+    private let documentPickerCoordinator = DocumentPickerCoordinator()
+    @Environment(\.dismiss) private var dismiss
 
-    private class DocumentPickerCoordinator: NSObject, UIDocumentPickerDelegate {
-        var onDocumentPicked: ((URL) -> Void)?
+    @MainActor
+    private final class DocumentPickerCoordinator: NSObject, UIDocumentPickerDelegate {
+        var onDocumentPicked: (@MainActor (URL) -> Void)?
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             guard let url = urls.first else { return }
@@ -1879,9 +1881,17 @@ struct LCAppSettingsView: View {
     @State private var errorInfo = ""
     @State private var successShow = false
     @State private var successInfo = ""
+    @State private var successShow = false
+    @State private var successInfo = ""
     @State private var selectUnusedContainerSheetShow = false
     @State private var iconPickerShow = false
 
+    @State private var appOriginalSizeBytes: Int64?
+    @State private var appDataSizeBytes: Int64?
+    @State private var appTotalSizeBytes: Int64?
+    @State private var isStorageLoading = false
+    @State private var isClearingCacheAndTemp = false
+    
     @State private var appOriginalSizeBytes: Int64?
     @State private var appDataSizeBytes: Int64?
     @State private var appTotalSizeBytes: Int64?
@@ -2157,13 +2167,53 @@ struct LCAppSettingsView: View {
             }
 
             Section {
+                let _ = model.metadataRevision
+                HStack {
+                    Text("App Name")
+                    Spacer()
+                    Text(model.displayName)
+                        .foregroundColor(.gray)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                }
                 HStack {
                     Text("lc.appSettings.bundleId".loc)
+                    Spacer()
+                    Text(model.bundleIdentifier)
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundColor(.gray)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Text("Bundle Folder")
                     Spacer()
                     Text(appInfo.relativeBundlePath)
                         .foregroundColor(.gray)
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
+                }
+                LCAppSettingsVersionRow(model: model)
+                NavigationLink {
+                    LCAppMetadataEditorView(model: model)
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("Edit App Name, Bundle ID & Version", systemImage: "pencil.and.list.clipboard")
+                        Spacer()
+                        if appInfo.hasOriginalMetadataBackup() {
+                            Text("Edited")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Color.blue)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.14), in: .capsule)
+                        }
+                    }
+                }
+                NavigationLink {
+                    LCAppInfoPlistEditorView(model: model)
+                } label: {
+                    Label("Edit Info.plist", systemImage: "doc.badge.gearshape")
                 }
                 HStack {
                     Text("lc.appSettings.remark".loc)
@@ -2202,6 +2252,31 @@ struct LCAppSettingsView: View {
                     }
                 }
                 
+                if let bundlePath = appInfo.bundlePath() {
+                    let bundleURL = URL(fileURLWithPath: bundlePath, isDirectory: true)
+                    NavigationLink {
+                        LCBinaryInspectorView(
+                            bundleURL: bundleURL,
+                            title: appInfo.displayName() ?? "Binary Inspector"
+                        )
+                    } label: {
+                        Label("Inspect App Binaries", systemImage: "cpu.fill")
+                    }
+
+                    NavigationLink {
+                        LCFileExplorerView(
+                            root: LCFileExplorerRoot(
+                                title: appInfo.displayName() ?? "App Bundle",
+                                rootURL: bundleURL,
+                                isReadOnly: sharedModel.multiLCStatus == 2,
+                                readOnlyReason: sharedModel.multiLCStatus == 2 ? "Secondary LiveContainer" : nil
+                            )
+                        )
+                    } label: {
+                        Label("Browse App Bundle", systemImage: "folder.fill")
+                    }
+                }
+
                 if !model.uiIsShared {
                     if LCUtils.isAppGroupAltStoreLike() || LCUtils.store() == .ADP {
                         Button("lc.appSettings.toSharedApp".loc) {
@@ -2395,10 +2470,7 @@ struct LCAppSettingsView: View {
                             }
                             picker.delegate = documentPickerCoordinator
 
-                            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-                               let rootViewController = windowScene.windows.first?.rootViewController {
-                                rootViewController.present(picker, animated: true)
-                            }
+                            UIApplication.shared.lcTopmostViewController()?.present(picker, animated: true)
                         }) {
                             Text("lc.common.select".loc)
                         }
@@ -2581,6 +2653,61 @@ struct LCAppSettingsView: View {
                 }
             } footer: {
                 Text("lc.appSettings.ignoreUpdatesDesc".loc)
+            }
+
+            Section {
+                if isStorageLoading {
+                    HStack {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                        Text("lc.storage.calculating".loc)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    storageRow(title: "App Original Size", bytes: appOriginalSizeBytes)
+                    storageRow(title: "App Data", bytes: appDataSizeBytes)
+                    storageRow(title: "Total", bytes: appTotalSizeBytes, emphasize: true)
+                }
+
+                Button {
+                    Task { await clearAppCacheAndTemp() }
+                } label: {
+                    if isClearingCacheAndTemp {
+                        HStack {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                            Text("Clearing...")
+                        }
+                    } else {
+                        Text("Clear Cache & Temp")
+                    }
+                }
+                .disabled(isClearingCacheAndTemp || isStorageLoading)
+                
+                Toggle("Auto Clean Cache & Temp on Launch", isOn: $model.uiAutoCleanCacheOnLaunch)
+                
+                if model.uiAutoCleanCacheOnLaunch {
+                    storageRow(title: "Saved This Week", bytes: appInfo.autoCleanBytesSaved(inLastDays: 7))
+                    storageRow(title: "Saved This Month", bytes: appInfo.autoCleanBytesSaved(inLastDays: 30))
+                    storageRow(title: "Saved Total", bytes: appInfo.autoCleanTotalBytesSaved)
+                    storageRow(title: "Last Clean Saved", bytes: appInfo.lastAutoCleanBytesSaved())
+                    HStack {
+                        Text("Last Cleaned")
+                        Spacer()
+                        Text(formatDate(date: appInfo.lastAutoCleanDate))
+                            .foregroundStyle(.secondary)
+                    }
+                    
+                    Button(role: .destructive) {
+                        resetAutoCleanStats()
+                    } label: {
+                        Text("Reset Auto-Clean Stats")
+                    }
+                }
+            } header: {
+                Text("App Storage")
+            } footer: {
+                Text("Clears app cache files and temporary folders. Auto-clean runs at launch for apps that enable it.")
             }
             
             
@@ -4102,6 +4229,12 @@ struct LCAppSettingsView: View {
         } else {
             dest = LCPath.dataPath.appendingPathComponent(newName)
         }
+        .alert("lc.common.success".loc, isPresented: $successShow) {
+            Button("lc.common.ok".loc, action: {
+            })
+        } message: {
+            Text(successInfo)
+        }
         
         do {
             try fm.createDirectory(at: dest, withIntermediateDirectories: false)
@@ -4170,32 +4303,26 @@ struct LCAppSettingsView: View {
             if fm.fileExists(atPath: url.appendingPathComponent("LCContainerInfo.plist").path) {
                 let plistInfo = try PropertyListSerialization.propertyList(from: Data(contentsOf: url.appendingPathComponent("LCContainerInfo.plist")), format: nil)
                 if let plistInfo = plistInfo as? [String : Any] {
-                    let name = plistInfo["folderName"] as? String ?? url.lastPathComponent
+                    let name = plistInfo["name"] as? String ?? plistInfo["folderName"] as? String ?? url.lastPathComponent
                     container = LCContainer(infoDict: ["folderName": url.lastPathComponent, "name": name, "bookmarkData":bookmark], isShared: false)
                 }
             }
             if container == nil {
-                // it's an empty folder, we assign a new keychain group to it.
-                container = LCContainer(infoDict: ["folderName": url.lastPathComponent, "name": url.lastPathComponent, "bookmarkData": bookmark], isShared: false)
-                // assign keychain group
-                var keychainGroupSet : Set<Int> = Set(minimumCapacity: 3)
-                for i in 0..<SharedModel.keychainAccessGroupCount {
-                    keychainGroupSet.insert(i)
+                // it's an empty folder, we assign a new keychain group and global default profile preset to it.
+                let freshContainer = LCContainer.makeNewContainer(
+                    folderName: url.lastPathComponent,
+                    name: url.lastPathComponent,
+                    isShared: false,
+                    bookmarkData: bookmark,
+                    resolvedContainerURL: url
+                )
+                freshContainer.bookmarkResolved = true
+                container = freshContainer
+                let freeKeyChainGroup = LCContainer.allocateKeychainGroupId(excluding: model.uiContainers)
+
+                if container!.bookmarkResolved {
+                    container!.makeLCContainerInfoPlist(appIdentifier: appInfo.bundleIdentifier()!, keychainGroupId: freeKeyChainGroup)
                 }
-                for container in model.uiContainers {
-                    keychainGroupSet.remove(container.keychainGroupId)
-                }
-                guard let freeKeyChainGroup = keychainGroupSet.randomElement() else {
-                    errorInfo = "lc.container.notEnoughKeychainGroup".loc
-                    errorShow = true
-                    return
-                }
-                
-//                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                    if container!.bookmarkResolved {
-                        container!.makeLCContainerInfoPlist(appIdentifier: appInfo.bundleIdentifier()!, keychainGroupId: freeKeyChainGroup)
-                    }
-//                }
             }
             model.uiContainers.append(container!)
             appInfo.containers = model.uiContainers;
@@ -4210,6 +4337,113 @@ struct LCAppSettingsView: View {
             errorInfo = error.localizedDescription
             errorShow = true
         }
+        .task(id: model.uiContainers.count) {
+            await refreshAppStorageMetrics()
+        }
+        .onChange(of: sharedModel.apps) { newApps in
+            dismissIfAppBundleWasReplaced(in: newApps + sharedModel.hiddenApps)
+        }
+        .onChange(of: sharedModel.hiddenApps) { newHiddenApps in
+            dismissIfAppBundleWasReplaced(in: sharedModel.apps + newHiddenApps)
+        }
+    }
+
+    private func dismissIfAppBundleWasReplaced(in allApps: [LCAppModel]) {
+        guard let relPath = appInfo.relativeBundlePath else { return }
+        if let current = allApps.first(where: { $0.appInfo.relativeBundlePath == relPath }), current !== model {
+            dismiss()
+        }
+    }
+
+    @ViewBuilder
+    func storageRow(title: String, bytes: Int64?, emphasize: Bool = false) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(formatStorageSize(bytes))
+                .font(emphasize ? .body.weight(.semibold) : .body)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    func formatStorageSize(_ bytes: Int64?) -> String {
+        guard let bytes else {
+            return "lc.common.unknown".loc
+        }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    func refreshAppStorageMetrics() async {
+        guard !isStorageLoading else {
+            return
+        }
+        guard let bundlePath = appInfo.bundlePath() else {
+            appOriginalSizeBytes = nil
+            appDataSizeBytes = nil
+            appTotalSizeBytes = nil
+            return
+        }
+
+        isStorageLoading = true
+        defer { isStorageLoading = false }
+
+        let containerTargets = model.uiContainers.map { container in
+            LCAppContainerTarget(url: container.containerURL, needsSecurityScope: container.storageBookMark != nil)
+        }
+
+        do {
+            let metrics = try await Task.detached(priority: .utility) {
+                try lcCalculateAppStorageMetrics(bundlePath: bundlePath, containerTargets: containerTargets)
+            }.value
+            appOriginalSizeBytes = metrics.appOriginalSize
+            appDataSizeBytes = metrics.appDataSize
+            appTotalSizeBytes = metrics.totalSize
+        } catch {
+            errorInfo = error.localizedDescription
+            errorShow = true
+        }
+    }
+
+    func clearAppCacheAndTemp() async {
+        guard !isClearingCacheAndTemp else {
+            return
+        }
+        guard let bundlePath = appInfo.bundlePath() else {
+            errorInfo = "Cannot locate app bundle path."
+            errorShow = true
+            return
+        }
+
+        isClearingCacheAndTemp = true
+        defer { isClearingCacheAndTemp = false }
+
+        let containerTargets = model.uiContainers.map { container in
+            LCAppContainerTarget(url: container.containerURL, needsSecurityScope: container.storageBookMark != nil)
+        }
+
+        do {
+            let cleanupResult = try await Task.detached(priority: .utility) {
+                try lcClearAppCacheAndTemp(bundlePath: bundlePath, containerTargets: containerTargets)
+            }.value
+            appInfo.clearIconCache()
+            if cleanupResult.removedItemCount > 0 {
+                successInfo = "Cleared \(cleanupResult.removedItemCount) cache/temp item(s), freed \(formatStorageSize(cleanupResult.removedBytes))."
+            } else {
+                successInfo = "No cache/temp files were found."
+            }
+            successShow = true
+            await refreshAppStorageMetrics()
+        } catch {
+            errorInfo = error.localizedDescription
+            errorShow = true
+        }
+    }
+
+    func resetAutoCleanStats() {
+        appInfo.resetAutoCleanStats()
+        model.objectWillChange.send()
+        successInfo = "Auto-clean stats reset."
+        successShow = true
     }
 
     func moveToAppGroup() async {
@@ -4269,8 +4503,12 @@ struct LCAppSettingsView: View {
             }
             
             appInfo.setBundlePath(LCPath.lcGroupBundlePath.appendingPathComponent(appInfo.relativeBundlePath).path)
+            defer {
+                url.stopAccessingSecurityScopedResource()
+            }
             appInfo.isShared = true
             model.uiIsShared = true
+            LCPath.reconcileBackupPolicy()
         } catch {
             errorInfo = error.localizedDescription
             errorShow = true
@@ -4332,6 +4570,7 @@ struct LCAppSettingsView: View {
             for container in model.uiContainers {
                 container.isShared = false
             }
+            LCPath.reconcileBackupPolicy()
         } catch {
             errorInfo = error.localizedDescription
             errorShow = true
@@ -4393,6 +4632,7 @@ struct LCAppStorageMetrics: Sendable {
     let appDataSize: Int64
     let totalSize: Int64
 }
+            LCLaunchCatalogSync.syncFromSharedModel()
 
 struct LCCacheCleanupResult: Sendable {
     let removedItemCount: Int
@@ -4602,9 +4842,233 @@ private func lcIsNoSuchFileError(_ error: Error) -> Bool {
     }
     return false
 }
+struct LCAppContainerTarget: Sendable {
+    let url: URL
+    let needsSecurityScope: Bool
+}
+
+struct LCAppStorageMetrics: Sendable {
+    let appOriginalSize: Int64
+    let appDataSize: Int64
+    let totalSize: Int64
+}
+
+struct LCCacheCleanupResult: Sendable {
+    let removedItemCount: Int
+    let removedBytes: Int64
+    
+    static let empty = LCCacheCleanupResult(removedItemCount: 0, removedBytes: 0)
+    
+    static func +(lhs: LCCacheCleanupResult, rhs: LCCacheCleanupResult) -> LCCacheCleanupResult {
+        LCCacheCleanupResult(
+            removedItemCount: lhs.removedItemCount + rhs.removedItemCount,
+            removedBytes: lhs.removedBytes + rhs.removedBytes
+        )
+    }
+}
+
+func lcCalculateAppStorageMetrics(bundlePath: String, containerTargets: [LCAppContainerTarget]) throws -> LCAppStorageMetrics {
+    let bundleURL = URL(fileURLWithPath: bundlePath, isDirectory: true)
+    let appBundleSize = (try? lcCalculateItemSize(at: bundleURL)) ?? 0
+    let generatedCacheSize = lcCalculateGeneratedBundleCacheSize(bundleURL: bundleURL)
+    let appOriginalSize = max(0, appBundleSize - generatedCacheSize)
+
+    var appDataSize: Int64 = 0
+    for target in containerTargets {
+        let didAccess: Bool
+        if target.needsSecurityScope {
+            didAccess = target.url.startAccessingSecurityScopedResource()
+            if !didAccess {
+                continue
+            }
+        } else {
+            didAccess = false
+        }
+
+        appDataSize += (try? lcCalculateItemSize(at: target.url)) ?? 0
+
+        if didAccess {
+            target.url.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    return LCAppStorageMetrics(
+        appOriginalSize: appOriginalSize,
+        appDataSize: appDataSize,
+        totalSize: appOriginalSize + appDataSize
+    )
+}
+
+func lcCalculateGeneratedBundleCacheSize(bundleURL: URL) -> Int64 {
+    let generatedCacheFileNames = [
+        "LCAppIconLight.png",
+        "LCAppIconDark.png",
+        "zsign_cache.json",
+        "LiveContainer.tmp"
+    ]
+    return generatedCacheFileNames.reduce(into: Int64(0)) { partialResult, fileName in
+        let fileURL = bundleURL.appendingPathComponent(fileName)
+        partialResult += (try? lcCalculateItemSize(at: fileURL)) ?? 0
+    }
+}
+
+func lcCalculateItemSize(at url: URL) throws -> Int64 {
+    let fm = FileManager.default
+    var isDirectory: ObjCBool = false
+    guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+        return 0
+    }
+
+    let resourceKeys: Set<URLResourceKey> = [
+        .isRegularFileKey,
+        .totalFileAllocatedSizeKey,
+        .fileAllocatedSizeKey,
+        .fileSizeKey
+    ]
+
+    if !isDirectory.boolValue {
+        do {
+            let values = try url.resourceValues(forKeys: resourceKeys)
+            guard values.isRegularFile == true else {
+                return 0
+            }
+            let fileSize = values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0
+            return Int64(fileSize)
+        } catch {
+            if lcIsNoSuchFileError(error) {
+                return 0
+            }
+            throw error
+        }
+    }
+
+    guard let enumerator = fm.enumerator(
+        at: url,
+        includingPropertiesForKeys: Array(resourceKeys),
+        options: [],
+        errorHandler: nil
+    ) else {
+        return 0
+    }
+
+    var totalSize: Int64 = 0
+    for case let fileURL as URL in enumerator {
+        do {
+            let values = try fileURL.resourceValues(forKeys: resourceKeys)
+            guard values.isRegularFile == true else {
+                continue
+            }
+            let fileSize = values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0
+            totalSize += Int64(fileSize)
+        } catch {
+            if lcIsNoSuchFileError(error) {
+                continue
+            }
+            throw error
+        }
+    }
+    return totalSize
+}
+
+func lcClearAppCacheAndTemp(bundlePath: String, containerTargets: [LCAppContainerTarget]) throws -> LCCacheCleanupResult {
+    let bundleURL = URL(fileURLWithPath: bundlePath, isDirectory: true)
+    var cleanupResult = LCCacheCleanupResult.empty
+    
+    cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("LCAppIconLight.png")))
+    cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("LCAppIconDark.png")))
+    cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("zsign_cache.json")))
+    cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("LiveContainer.tmp")))
+
+    for target in containerTargets {
+        let didAccess: Bool
+        if target.needsSecurityScope {
+            didAccess = target.url.startAccessingSecurityScopedResource()
+            if !didAccess {
+                continue
+            }
+        } else {
+            didAccess = false
+        }
+
+        cleanupResult = cleanupResult + (try lcClearDirectoryContentsIfExists(at: target.url.appendingPathComponent("Library/Caches", isDirectory: true)))
+        cleanupResult = cleanupResult + (try lcClearDirectoryContentsIfExists(at: target.url.appendingPathComponent("tmp", isDirectory: true)))
+
+        if didAccess {
+            target.url.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    return cleanupResult
+}
+
+func lcClearDirectoryContentsIfExists(at directoryURL: URL) throws -> LCCacheCleanupResult {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: directoryURL.path) else {
+        return .empty
+    }
+
+    // Some apps expose `tmp`/cache in ways that fail directory enumeration.
+    // Reset the whole path (remove + recreate) instead of opening/listing children.
+    let removedSize = (try? lcCalculateItemSize(at: directoryURL)) ?? 0
+    let removedCount = removedSize > 0 ? 1 : 0
+
+    do {
+        try fm.removeItem(at: directoryURL)
+    } catch {
+        if lcIsNoSuchFileError(error) {
+            return .empty
+        }
+        throw error
+    }
+
+    do {
+        try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+    } catch {
+        // If parent vanished concurrently, treat as already cleared.
+        if lcIsNoSuchFileError(error) {
+            return .empty
+        }
+        throw error
+    }
+
+    return LCCacheCleanupResult(removedItemCount: removedCount, removedBytes: removedSize)
+}
+
+func lcRemoveItemIfExists(at url: URL) throws -> LCCacheCleanupResult {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: url.path) else {
+        return .empty
+    }
+    let removedSize = (try? lcCalculateItemSize(at: url)) ?? 0
+    do {
+        try fm.removeItem(at: url)
+    } catch {
+        if lcIsNoSuchFileError(error) {
+            return .empty
+        }
+        throw error
+    }
+    return LCCacheCleanupResult(removedItemCount: 1, removedBytes: removedSize)
+}
+
+private func lcIsNoSuchFileError(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    if nsError.domain == NSCocoaErrorDomain {
+        return nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError
+    }
+    if nsError.domain == NSPOSIXErrorDomain {
+        return nsError.code == Int(POSIXErrorCode.ENOENT.rawValue)
+    }
+    return false
+}
+
 
 
 extension LCAppSettingsView : LCContainerViewDelegate {
+    func isTweakLoaderInjectionDisabled() -> Bool {
+        model.uiDontInjectTweakLoader
+    }
+
     func isTweakLoaderInjectionDisabled() -> Bool {
         model.uiDontInjectTweakLoader
     }
@@ -4689,19 +5153,7 @@ extension LCAppSettingsView : LCSelectContainerViewDelegate {
             let newContainer = LCContainer(folderName: folderName, name: folderName, isShared: false, isolateAppGroup: true)
             newContainer.loadName()
             if newContainer.keychainGroupId == -1 {
-                // assign keychain group for old containers
-                var keychainGroupSet : Set<Int> = Set(minimumCapacity: SharedModel.keychainAccessGroupCount)
-                for i in 0..<SharedModel.keychainAccessGroupCount {
-                    keychainGroupSet.insert(i)
-                }
-                for container in model.uiContainers {
-                    keychainGroupSet.remove(container.keychainGroupId)
-                }
-                guard let freeKeyChainGroup = keychainGroupSet.randomElement() else {
-                    errorInfo = "lc.container.notEnoughKeychainGroup".loc
-                    errorShow = true
-                    return
-                }
+                let freeKeyChainGroup = LCContainer.allocateKeychainGroupId(excluding: model.uiContainers)
                 newContainer.makeLCContainerInfoPlist(appIdentifier: appInfo.bundleIdentifier()!, keychainGroupId: freeKeyChainGroup)
             }
 
@@ -5294,6 +5746,7 @@ struct CameraImagePickerView: View {
                     throw NSError(domain: "ImageProcessing", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to process image data"])
                 }
             }
+            LCLaunchCatalogSync.syncFromSharedModel()
         } catch {
             await MainActor.run {
                 errorInfo = "Failed to import image: \(error.localizedDescription)"
@@ -5385,6 +5838,7 @@ struct CameraVideoPickerView: View {
                         }
                         videoPath = ""
                         videoThumbnail = nil
+        LCLaunchCatalogSync.syncFromSharedModel()
                         videoDuration = ""
                     }
                     .font(.caption)

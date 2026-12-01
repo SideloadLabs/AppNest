@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-struct LCFolderPath {
+struct LCFolderPath: Sendable {
     var path : URL
     var desc : String
 }
@@ -29,8 +29,10 @@ struct LCDataManagementView : View {
     
     @State var errorShow = false
     @State var errorInfo = ""
+    @State private var browsedExplorerRoot: LCFileExplorerRoot?
     @State var successShow = false
     @State var successInfo = ""
+    @State private var backupPolicyRawValue: Int
     
     @EnvironmentObject private var sharedModel : SharedModel
     
@@ -40,6 +42,9 @@ struct LCDataManagementView : View {
             LCFolderPath(path: LCPath.lcGroupDocPath, desc: "App Group Container"),
             LCFolderPath(path: Bundle.main.bundleURL, desc: "LiveContainer Bundle"),
         ])
+        _backupPolicyRawValue = State(
+            initialValue: LCBackupPolicyManager.policy(from: LCUtils.appGroupUserDefault).rawValue
+        )
     }
     
     var body: some View {
@@ -54,6 +59,21 @@ struct LCDataManagementView : View {
                     }
                 }
             }
+
+            if sharedModel.multiLCStatus != 2 {
+                Section {
+                    Picker("lc.settings.backupPolicy".loc, selection: $backupPolicyRawValue) {
+                        Text("lc.settings.backupPolicy.full".loc).tag(LCBackupPolicy.full.rawValue)
+                        Text("lc.settings.backupPolicy.noData".loc).tag(LCBackupPolicy.noLiveContainerData.rawValue)
+                    }
+                    .onChange(of: backupPolicyRawValue) { newValue in
+                        updateBackupPolicy(rawValue: newValue)
+                    }
+                } footer: {
+                    Text("lc.settings.backupPolicy.description".loc)
+                }
+            }
+
             Section {
                 if sharedModel.multiLCStatus != 2 {
                     Button {
@@ -112,31 +132,49 @@ struct LCDataManagementView : View {
                 }
             }
             
-            Section {
+            Section("Built-In File Explorer") {
                 ForEach(folderPaths, id:\.desc) { path in
                     HStack(spacing: 10) {
-                        Text(path.desc)
-                        Spacer()
+                        Button {
+                            browsedExplorerRoot = LCFileExplorerRoot(
+                                title: path.desc,
+                                rootURL: path.path,
+                                isReadOnly: path.desc == "LiveContainer Bundle",
+                                readOnlyReason: path.desc == "LiveContainer Bundle" ? "Signed App Bundle" : nil
+                            )
+                        } label: {
+                            HStack {
+                                Label(path.desc, systemImage: "folder.fill")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
                         if filzaInstalled {
                             Button {
                                 openInFilza(path: path.path)
                             } label: {
                                 Text("Filza")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderless)
                         }
                         Button {
                             copy(text: path.path.path)
                         } label: {
                             Image(systemName: "doc.on.doc")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderless)
                     }
                 }
             }
         }
         .navigationTitle("lc.settings.dataManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
+        .lcNavigationDestination(item: $browsedExplorerRoot) { root in
+            LCFileExplorerView(root: root)
+        }
         .alert("lc.common.error".loc, isPresented: $errorShow){
         } message: {
             Text(errorInfo)
@@ -244,6 +282,20 @@ struct LCDataManagementView : View {
                 }
             }
             appeared = true
+        }
+    }
+
+    func updateBackupPolicy(rawValue: Int) {
+        guard let policy = LCBackupPolicy(rawValue: rawValue),
+              policy == .full || policy == .noLiveContainerData else {
+            backupPolicyRawValue = LCBackupPolicy.full.rawValue
+            return
+        }
+
+        LCBackupPolicyManager.setPolicy(policy, in: LCUtils.appGroupUserDefault)
+        if !LCPath.reconcileBackupPolicy() {
+            errorInfo = "lc.settings.backupPolicy.applyFailed".loc
+            errorShow = true
         }
     }
     
@@ -491,6 +543,7 @@ struct LCDataManagementView : View {
             }
             successInfo = "lc.settings.moveDanglingFolderComplete %lld %lld".localizeWithFormat(movedDataFolderCount,movedTweakFolderCount)
             successShow = true
+            LCPath.reconcileBackupPolicy()
             
         } catch {
             errorInfo = error.localizedDescription
@@ -520,6 +573,7 @@ struct LCDataManagementView : View {
             }
             successInfo = "lc.settings.appGroup.moveSuccess".loc
             successShow = true
+            LCPath.reconcileBackupPolicy()
             
         } catch {
             errorInfo = error.localizedDescription
@@ -755,6 +809,7 @@ struct LCDataManagementView : View {
             }
             successInfo = "lc.settings.appGroup.moveSuccess".loc
             successShow = true
+            LCPath.reconcileBackupPolicy()
             
         } catch {
             errorInfo = error.localizedDescription

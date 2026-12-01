@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 import UserNotifications
 
-enum JITEnablerType : Int, CaseIterable, Identifiable {
+enum JITEnablerType : Int, CaseIterable, Identifiable, Sendable {
     var id: Int { rawValue }
     case SideJITServer = 0
     case StikJIT = 1
@@ -36,11 +36,13 @@ enum LCAppListInterfaceStyle : Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     case list = 0
     case grid = 1
-    
+    case compact = 2
+
     var displayName: String {
         switch self {
         case .list: "lc.settings.interface.list".loc
         case .grid: "lc.settings.interface.grid".loc
+        case .compact: "lc.settings.interface.compact".loc
         }
     }
 }
@@ -51,28 +53,29 @@ struct LCSettingsView: View {
     @State var successShow = false
     @State var successInfo = ""
 
-    @State private var certificateDataFound = false
-    
+    @State private var certificateDataFound: Bool
+
     @StateObject private var certificateImportAlert = YesNoHelper()
     @StateObject private var certificateImportFromBuiltInSideStoreAlert = YesNoHelper()
+    @State private var devScreenActive = false
     @StateObject private var certificateRemoveAlert = YesNoHelper()
     @StateObject private var certificateImportFileAlert = AlertHelper<URL>()
     @StateObject private var certificateImportPasswordAlert = InputHelper()
-    
+
     @AppStorage("LCSwitchAppWithoutAsking") var silentSwitchApp = false
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = false
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
+    @AppStorage("LCEditBeforeInstall", store: LCUtils.appGroupUserDefault) var editBeforeInstall = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .list
-    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
-    
+    @ObservedObject private var theme = LCTheme.shared
+
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
     @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .SideJITServer
-    
-    @State var store : Store = .Unknown
-    
+
+    @State var store : Store
+
     @AppStorage("LCLoadTweaksToSelf") var injectToLCItelf = false
     @AppStorage("LCIgnoreJITOnLaunch") var ignoreJITOnLaunch = false
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) var selected32BitEmulator : String = ""
@@ -81,20 +84,50 @@ struct LCSettingsView: View {
     @AppStorage("LCSharePrivateDataWithLiveProcess") var sharePrivateDataWithLiveProcess = false
     @AppStorage("BKNoWatchdogs") var disableLiveProcessWatchdog = false
     @AppStorage("LCDebugLogEnabled", store: LCUtils.appGroupUserDefault) var debugLogEnabled = true
-    
+
     @EnvironmentObject private var sharedModel : SharedModel
-    
+    @ObservedObject private var presetStore = LCProfilePresetStore.shared
+
     @State private var isViewAppeared = false
-    
+
     let storeName = LCUtils.getStoreName()
-    
+
+    private var defaultProfileBadgeText: String {
+        switch presetStore.globalDefaultMode {
+        case .off: return "Off"
+        case .randomCoherentPhone: return "Auto-Random"
+        case .preset: return presetStore.selectedDefaultPreset?.name ?? "Preset"
+        }
+    }
+
+    @ViewBuilder
+    private var defaultProfileSection: some View {
+        Section {
+            NavigationLink {
+                LCDefaultProfileSettingsView()
+            } label: {
+                HStack {
+                    Text("Default Container Profile")
+                    Spacer()
+                    Text(defaultProfileBadgeText)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } header: {
+            Text("Privacy & Device Presets")
+        } footer: {
+            Text("Automatically apply a hardware preset or coherent randomized identity whenever new app containers are created.")
+        }
+    }
+
     init() {
-        _certificateDataFound = State(initialValue: LCSharedUtils.certificatePassword() != nil)
+        _certificateDataFound = State(initialValue: LCUtils.certificateData() != nil && LCSharedUtils.certificatePassword() != nil)
         _store = State(initialValue: LCUtils.store())
     }
-    
+
     var body: some View {
-        NavigationView {
+        LCNavStack {
             Form {
                 if sharedModel.multiLCStatus != 2 {
                     Section{
@@ -141,7 +174,7 @@ struct LCSettingsView: View {
                             }
                         
                         }
-                        
+
                         NavigationLink {
                             LCJITLessDiagnoseView()
                         } label: {
@@ -164,10 +197,10 @@ struct LCSettingsView: View {
                             } else if sharedModel.multiLCStatus == 2 {
                                 Text("lc.settings.multiLCIsSecond".loc)
                             }
-                            
+
                         }
                         .disabled(sharedModel.multiLCStatus == 2)
-                        
+
                         if(sharedModel.multiLCStatus == 2) {
                             NavigationLink {
                                 LCJITLessDiagnoseView()
@@ -252,24 +285,40 @@ struct LCSettingsView: View {
                             Text("lc.settings.darkModeIcon".loc)
                         }
                     }
-                    Picker(selection: $appListInterfaceStyle) {
-                        ForEach(LCAppListInterfaceStyle.allCases) { interfaceStyle in
-                            Text(interfaceStyle.displayName).tag(interfaceStyle)
+                    // App layout
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("App Layout")
+                            .font(.system(size: 15, weight: .semibold))
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
+                            ForEach(LCAppLayoutMode.allCases) { mode in
+                                Button {
+                                    withAnimation { theme.appLayout = mode }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: mode.systemImage)
+                                        Text(mode.rawValue)
+                                    }
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(theme.appLayout == mode ? Color.white : Color.primary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(theme.appLayout == mode ? theme.accent : Color(UIColor.secondarySystemFill))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                    } label: {
-                        Text("lc.settings.interface.appLayout".loc)
                     }
-                    if appListInterfaceStyle == .grid {
-                        Toggle(isOn: $appGridShowLabels) {
-                            Text("lc.settings.interface.showAppLabels".loc)
-                        }
+                    .padding(.vertical, 4)
+                    Toggle(isOn: $theme.doubleTapStatusBarToExit) {
+                        Text("lc.settings.interface.doubleTapStatusBarToExit".loc)
                     }
                 } header: {
                     Text("lc.settings.interface".loc)
                 } footer: {
                     Text("lc.settings.dynamicColors.desc".loc)
                 }
-                
+
                 Section {
                     Toggle(isOn: $silentSwitchApp) {
                         Text("lc.settings.silentSwitchApp".loc)
@@ -292,21 +341,13 @@ struct LCSettingsView: View {
                 }
 
                 Section {
-                    Button {
-                        clearNotifications()
-                    } label: {
-                        Text("lc.settings.clearNotifications".loc)
-                    }
-                }
-
-                Section {
                     NavigationLink {
                         LCDataManagementView()
                     } label: {
                         Text("lc.settings.dataManagement".loc)
                     }
                 }
-                
+
                 Section {
                     Toggle(isOn: $debugLogEnabled) {
                         Text("Debug Log")
@@ -333,6 +374,14 @@ struct LCSettingsView: View {
                             openTwitter()
                         }
                     }
+                Section {
+                    Toggle(isOn: $editBeforeInstall) {
+                        Text("lc.settings.editBeforeInstall".loc)
+                    }
+                } footer: {
+                    Text("lc.settings.editBeforeInstallDesc".loc)
+                }
+
                     HStack {
                         Image("GitHub")
                         Button("Huge_Black") {
@@ -358,82 +407,50 @@ struct LCSettingsView: View {
                 } header: {
                     Text("About Fork and the Fork's Owner")
                 }
-                
-                VStack{
+
+                Section {
                     Text(LCUtils.getVersionInfo())
                         .foregroundStyle(.gray)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                        .contentShape(Rectangle())
                         .onTapGesture(count: 5) {
-                            sharedModel.developerMode.toggle()
+                            withAnimation { sharedModel.developerMode = true }
                         }
                 }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .background(Color(UIColor.systemGroupedBackground))
-                    .listRowInsets(EdgeInsets())
-                
+                .listRowBackground(Color.clear)
+
                 if sharedModel.developerMode {
                     Section {
-                        Toggle(isOn: $injectToLCItelf) {
-                            Text("lc.settings.injectLCItself".loc)
-                        }
-                        Toggle(isOn: $ignoreJITOnLaunch) {
-                            Text("Ignore JIT on Launching App")
-                        }
-                        Toggle(isOn: $keepSelectedWhenQuit) {
-                            Text("Keep Selected App when Quit")
-                        }
-                        Toggle(isOn: $waitForDebugger) {
-                            Text("Wait For Debugger")
-                        }
-                        Toggle(isOn: $sharePrivateDataWithLiveProcess) {
-                            Text("Allow Private Data access from LiveProcess")
-                        }
-                        Toggle(isOn: $disableLiveProcessWatchdog) {
-                            Text("Disable LiveProcess watchdog termination")
-                        }
-                        Button {
-                            export()
+                        NavigationLink(isActive: $devScreenActive) {
+                            LCDeveloperSettingsView(
+                                errorShow: $errorShow,
+                                errorInfo: $errorInfo,
+                                successShow: $successShow,
+                                successInfo: $successInfo,
+                                onExportCert: { export() },
+                                onExportDyld: { exportDyld() },
+                                onExportMainBundle: { exportMainBundle() },
+                                onResetSymbolOffsets: { resetSymbolOffsets() },
+                                onShowFLEX: { presentFLEXOverlay() },
+                                onNukeSideStore: { Task { await nukeSideStore() } },
+                                onHide: {
+                                    devScreenActive = false
+                                    withAnimation { sharedModel.developerMode = false }
+                                }
+                            )
                         } label: {
-                            Text("Export Cert")
+                            Text("lc.settings.dev.title".loc)
                         }
-                        Button {
-                            exportDyld()
-                        } label: {
-                            Text("Export Dyld")
-                        }
-                        Button {
-                            Task { await nukeSideStore() }
-                        } label: {
-                            Text("Nuke SideStore")
-                        }
-                        Button {
-                            exportMainBundle()
-                        } label: {
-                            Text("Export Main Bundle")
-                        }
-                        Button {
-                            resetSymbolOffsets()
-                        } label: {
-                            Text("Reset Symbol Offsets")
-                        }
-                        Button {
-                            presentFLEXOverlay()
-                        } label: {
-                            Text("Show FLEX Overlay")
-                        }
-                        .disabled(NSClassFromString("FLEXManager") == nil)
-                    } header: {
-                        Text("Developer Settings")
-                    } footer: {
-                        Text("lc.settings.injectLCItselfDesc".loc)
                     }
                 }
             }
-            .navigationBarTitle("lc.tabView.settings".loc)
-            .alert("lc.common.error".loc, isPresented: $errorShow){
+            .navigationTitle("lc.tabView.settings".loc)
+            // While the developer screen is open it shows these alerts itself.
+            .alert("lc.common.error".loc, isPresented: Binding(get: { errorShow && !devScreenActive }, set: { errorShow = $0 })){
             } message: {
                 Text(errorInfo)
             }
-            .alert("lc.common.success".loc, isPresented: $successShow){
+            .alert("lc.common.success".loc, isPresented: Binding(get: { successShow && !devScreenActive }, set: { successShow = $0 })){
             } message: {
                 Text(successInfo)
             }
@@ -494,7 +511,6 @@ struct LCSettingsView: View {
                 }
             )
         }
-        .navigationViewStyle(StackNavigationViewStyle())
         .onAppear() {
             if !isViewAppeared {
                 guard sharedModel.selectedTab == .settings, let link = sharedModel.deepLink else { return }
@@ -509,28 +525,17 @@ struct LCSettingsView: View {
             handleURL(url: link)
         }
     }
-    
+
     func openGitHub() {
         UIApplication.shared.open(URL(string: "https://github.com/LiveContainer/LiveContainer")!)
     }
-    
+
     func openGitHub2() {
         UIApplication.shared.open(URL(string: "https://github.com/hugeBlack")!)
     }
-    
+
     func openTwitter() {
         UIApplication.shared.open(URL(string: "https://twitter.com/khanhduytran0")!)
-    }
-
-    func clearNotifications() {
-        let notificationCenter = UNUserNotificationCenter.current()
-        notificationCenter.removeAllDeliveredNotifications()
-        notificationCenter.removeAllPendingNotificationRequests()
-        if #available(iOS 16.0, *) {
-            notificationCenter.setBadgeCount(0)
-        } else {
-            UIApplication.shared.applicationIconBadgeNumber = 0
-        }
     }
 
     func openForkOwnerGitHub() {
@@ -568,73 +573,85 @@ struct LCSettingsView: View {
     }
 
     
-    func export() {
-        let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
-        
-        // 1. Copy embedded.mobileprovision from the main bundle to Documents
-        if let embeddedURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
-            let destinationURL = documentsURL.appendingPathComponent("embedded.mobileprovision")
-            do {
-                try fileManager.copyItem(at: embeddedURL, to: destinationURL)
-                print("Successfully copied embedded.mobileprovision to Documents.")
-            } catch {
-                print("Error copying embedded.mobileprovision: \(error)")
-            }
-        } else {
-            print("embedded.mobileprovision not found in the main bundle.")
-        }
-        
-        // 2. Read "certData" from UserDefaults and save to cert.p12 in Documents
-        if let certData = LCUtils.certificateData() {
-            let certFileURL = documentsURL.appendingPathComponent("cert.p12")
-            do {
-                try certData.write(to: certFileURL)
-                print("Successfully wrote certData to cert.p12 in Documents.")
-            } catch {
-                print("Error writing certData to cert.p12: \(error)")
-            }
-        } else {
-            print("certData not found in UserDefaults.")
-        }
-        
-        // 3. Read "certPassword" from UserDefaults and save to pass.txt in Documents
-        if let certPassword = LCSharedUtils.certificatePassword() {
-            let passwordFileURL = documentsURL.appendingPathComponent("pass.txt")
-            do {
-                try certPassword.write(to: passwordFileURL, atomically: true, encoding: .utf8)
-                print("Successfully wrote certPassword to pass.txt in Documents.")
-            } catch {
-                print("Error writing certPassword to pass.txt: \(error)")
-            }
-        } else {
-            print("certPassword not found in UserDefaults.")
-        }
+    /// Where the exports end up: the LiveContainer folder in the Files app.
+    private func devSuccess(_ text: String) { successInfo = text; successShow = true }
+    private func devError(_ text: String) { errorInfo = text; errorShow = true }
+    
+    private func devCopy(_ source: URL, as name: String, into dir: URL) throws {
+        let fm = FileManager.default
+        let dest = dir.appendingPathComponent(name)
+        // copyItem throws if the destination exists, which made every second press do nothing.
+        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+        try fm.copyItem(at: source, to: dest)
     }
     
+    func export() {
+        let fm = FileManager.default
+        guard let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            devError("Documents folder not found.")
+            return
+        }
+        var done: [String] = []
+        var failed: [String] = []
+        
+        if let embeddedURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
+            do { try devCopy(embeddedURL, as: "embedded.mobileprovision", into: documentsURL); done.append("embedded.mobileprovision") }
+            catch { failed.append("embedded.mobileprovision: \(error.localizedDescription)") }
+        } else {
+            failed.append("embedded.mobileprovision: not found in the app bundle")
+        }
+        
+        if let certData = LCUtils.certificateData() {
+            do { try certData.write(to: documentsURL.appendingPathComponent("cert.p12")); done.append("cert.p12") }
+            catch { failed.append("cert.p12: \(error.localizedDescription)") }
+        } else {
+            failed.append("cert.p12: no certificate imported")
+        }
+
+        if let certPassword = LCSharedUtils.certificatePassword() {
+            do { try certPassword.write(to: documentsURL.appendingPathComponent("pass.txt"), atomically: true, encoding: .utf8); done.append("pass.txt") }
+            catch { failed.append("pass.txt: \(error.localizedDescription)") }
+        } else {
+            failed.append("pass.txt: no certificate password stored")
+        }
+        
+        if done.isEmpty {
+            devError(failed.joined(separator: "\n"))
+        } else {
+            var text = "Exported to the LiveContainer folder in Files:\n• " + done.joined(separator: "\n• ")
+            if !failed.isEmpty { text += "\n\nSkipped:\n• " + failed.joined(separator: "\n• ") }
+            devSuccess(text)
+        }
+    }
+
     func exportMainBundle() {
         let url = Bundle.main.bundleURL
-        let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
+        guard let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            devError("Documents folder not found.")
+            return
+        }
         do {
-            let destinationURL = documentsURL.appendingPathComponent(url.lastPathComponent)
-            try fileManager.copyItem(at: url, to: destinationURL)
-            print("Successfully copied main bundle to Documents.")
+            try devCopy(url, as: url.lastPathComponent, into: documentsURL)
+            devSuccess("Exported \(url.lastPathComponent) to the LiveContainer folder in Files.")
         } catch {
-            print("Error copying main bundle \(error)")
+            devError(error.localizedDescription)
         }
     }
-    
+
     func resetSymbolOffsets() {
         LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
+        devSuccess("Symbol offset cache cleared. It is rebuilt the next time an app launches.")
     }
-    
+
     func presentFLEXOverlay() {
-        let manager = (NSClassFromString("FLEXManager") as? NSObject.Type)?.perform(NSSelectorFromString("sharedManager"))
-            .takeUnretainedValue() as? NSObject
-        manager?.perform(NSSelectorFromString("showExplorer"))
+        guard let flexClass = NSClassFromString("FLEXManager") as? NSObject.Type,
+              let manager = flexClass.perform(NSSelectorFromString("sharedManager"))?.takeUnretainedValue() as? NSObject else {
+            devError("FLEX is not included in this build.")
+            return
+        }
+        manager.perform(NSSelectorFromString("showExplorer"))
     }
-    
+
     func importCertificate() async {
         guard let doImport = await certificateImportAlert.open(), doImport else {
             return
@@ -653,21 +670,19 @@ struct LCSettingsView: View {
             errorShow = true
             return
         }
-        
+
         guard let _ = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword) else {
             errorInfo = "lc.settings.invalidCertError".loc
             errorShow = true
             return
         }
 
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(certificatePassword, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.saveCertificateData(certificateData, password: certificatePassword)
         certificateDataFound = true
 
         UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
     }
-    
+
     func importCertificateFromSideStore() async {
         if UserDefaults.sideStoreExist() {
             if let ans = await certificateImportFromBuiltInSideStoreAlert.open(), ans {
@@ -679,10 +694,10 @@ struct LCSettingsView: View {
                     kSecAttrService as String: "com.kdt.livecontainer",
                     kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
                 ]
-                
+
                 var item: CFTypeRef?
                 let status = SecItemCopyMatching(query as CFDictionary, &item)
-                
+
                 guard status == errSecSuccess else {
                     if status == errSecItemNotFound {
                         errorInfo = "lc.settings.importCertFromBuiltinSideStore.certNotFounndErr".loc
@@ -693,13 +708,13 @@ struct LCSettingsView: View {
                     }
                     return
                 }
-                
+
                 guard let data = item as? Data else {
                     errorInfo = "Failed to decode certificate data"
                     errorShow = true
                     return
                 }
-                
+
                 let passwordQuery: [String: Any] = [
                     kSecClass as String: kSecClassGenericPassword,
                     kSecAttrAccount as String: "signingCertificatePassword",
@@ -717,20 +732,20 @@ struct LCSettingsView: View {
                    let pwd = String(data: passwordData, encoding: .utf8) {
                     password = pwd
                 }
-                
+
                 onSideStoreCertificateCallback(certificateData: data, password: password)
-                
+
                 return
             }
         }
-        
+
         let storeScheme : String
         if store == .AltStore {
             storeScheme = "altstore-classic"
         } else {
             storeScheme = "sidestore"
         }
-        
+
         guard let url = URL(string: "\(storeScheme.lowercased())://certificate?callback_template=livecontainer%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29") else {
             errorInfo = "Failed to initialize certificate import URL."
             errorShow = true
@@ -739,52 +754,55 @@ struct LCSettingsView: View {
         await UIApplication.shared.open(url)
     }
     func onSideStoreCertificateCallback(certificateData: Data, password: String) {
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.saveCertificateData(certificateData, password: password)
         certificateDataFound = true
     }
-    
+
     func removeCertificate() async {
         guard let doRemove = await certificateRemoveAlert.open(), doRemove else {
             return
         }
 
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.clearCertificateData()
         certificateDataFound = false
 
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")
     }
-    
+
+    /// Called after the developer screen has asked for confirmation itself
+    /// (the old confirmation alert lived on this form and never appeared over the pushed screen).
     func nukeSideStore() async {
-        guard let doRemove = await certificateRemoveAlert.open(), doRemove else {
-            return
-        }
         do {
             let fm = FileManager.default
             let sidestoreAppGroupURL = LCPath.lcGroupDocPath.deletingLastPathComponent()
-            try fm.removeItem(at: sidestoreAppGroupURL.appendingPathComponent("Database"))
-            try fm.removeItem(at: sidestoreAppGroupURL.appendingPathComponent("Apps"))
+            var removed: [String] = []
+            for name in ["Database", "Apps"] {
+                let target = sidestoreAppGroupURL.appendingPathComponent(name)
+                if fm.fileExists(atPath: target.path) {
+                    try fm.removeItem(at: target)
+                    removed.append(name)
+                }
+            }
+            devSuccess(removed.isEmpty ? "Nothing to remove: no SideStore data found." : "Removed SideStore data: " + removed.joined(separator: ", "))
         } catch {
-            print("wtf \(error)")
+            devError(error.localizedDescription)
         }
     }
-    
+
     func exportDyld() {
         let url = URL(fileURLWithPath: "/usr/lib/dyld")
-        let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
+        guard let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            devError("Documents folder not found.")
+            return
+        }
         do {
-            let destinationURL = documentsURL.appendingPathComponent(url.lastPathComponent)
-            try fileManager.copyItem(at: url, to: destinationURL)
-            print("Successfully copied dyld to Documents.")
+            try devCopy(url, as: url.lastPathComponent, into: documentsURL)
+            devSuccess("Exported dyld to the LiveContainer folder in Files.")
         } catch {
-            print("Error copying dyld \(error)")
+            devError(error.localizedDescription)
         }
     }
-    
+
     func handleURL(url: URL) {
         if url.host == "certificate" {
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -793,9 +811,9 @@ struct LCSettingsView: View {
                       let password = queryItems["password"],
                       let certData = Data(base64Encoded: encodedCert)
                 else { return }
-                
+
                 onSideStoreCertificateCallback(certificateData: certData, password: password)
-                
+
             }
         }
     }

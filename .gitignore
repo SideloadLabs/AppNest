@@ -7,12 +7,16 @@ tools/
 *.xcscmblueprint
 *.xccheckout
 *.xcarchive
+
+# Local SDKs and docs
+sdks/
+doc/
 xcuserdata
 Resources/Frameworks/OpenSSL.framework
 apps_nightly.json
-Dependencies/OpenSSL.xcframework
 lc-resources/
 
 # Local SDKs and docs
 sdks/
 doc/
+Dependencies/OpenSSL.xcframework

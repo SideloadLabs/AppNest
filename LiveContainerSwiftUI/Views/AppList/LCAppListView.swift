@@ -305,7 +305,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .list
+    @ObservedObject private var theme = LCTheme.shared
+    /// Single source of truth for the apps layout is LCTheme.appLayout (List / Grid / Compact),
+    /// switched from the apps header or Settings.
+    private var appListInterfaceStyle: LCAppListInterfaceStyle {
+        switch theme.appLayout {
+        case .list: return .list
+        case .grid: return .grid
+        case .compact: return .compact
+        case .springboard: return .list   // handled separately in appList(...)
+        }
+    }
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     
@@ -483,11 +493,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 VStack {
                     if sharedModel.hiddenApps.count > 0 {
                         VStack(spacing: 8) {
-                            HStack {
-                                Text("lc.appList.hiddenApps".loc)
-                                    .font(.system(.title2).bold())
-                                Spacer()
-                            }
+                            LCSectionHeader(title: "lc.appList.hiddenApps".loc, systemImage: "eye.slash")
                             appList(apps: filteredHiddenApps, hidden: !sharedModel.isHiddenAppUnlocked, gridID: "hiddenApps")
                             .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
                             .onTapGesture {
@@ -534,7 +540,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     onAppear()
                 }
             }
-            
+            // Grouped background so the secondary-grouped cards read as raised surfaces.
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("lc.appList.myApps".loc)
             .toolbar {
                 // Leading: search / spinner / SideStore / Help — the second
@@ -547,13 +554,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // — see AppListSearchToolbarButton/AppListSecondaryToolbarButton
                 // above for why that's what actually fixed this slot
                 // intermittently vanishing on iPad.
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     AppListSearchToolbarButton(
                         show: !isMultiSelectMode && SharedModel.isPhone,
                         isSearchPresented: $isSearchPresented
                     )
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     AppListSecondaryToolbarButton(
                         isMultiSelectMode: isMultiSelectMode,
                         isDeleting: isDeleting,
@@ -568,7 +575,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     )
                 }
                 // Trailing: swaps between normal and multiselect content
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if isMultiSelectMode {
                         // Delete-data toggle: only meaningful once delete intent is
                         // armed (trash pressed once), so it's disabled until then.
@@ -664,11 +671,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 }
                             }
                             .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                                if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
+                                if sharedAppSortManager.appSortType == .custom {
                                     customSortViewPresent = true
                                 }
                             }
-                            if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
+                            if sharedAppSortManager.appSortType == .custom {
                                 Divider()
                                 Button {
                                     customSortViewPresent = true
@@ -933,12 +940,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .navigationTitle("lc.appBanner.waitForJitTitle".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("lc.common.cancel".loc, role: .cancel) {
                         jitAlert.close(result: false)
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         jitAlert.close(result: true)
                     } label: {
@@ -2001,52 +2008,38 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @ViewBuilder
     func appList(apps: [LCAppModel], hidden: Bool, gridID: String) -> some View {
-        if appListInterfaceStyle == .grid {
-            let isHiddenAppGrid = gridID == "hiddenApps"
-            let gridCoordinateSpace = isHiddenAppGrid ? "LCHiddenAppGrid" : "LCVisibleAppGrid"
-            let appFrames = isHiddenAppGrid ? hiddenGridAppFrames : visibleGridAppFrames
-            
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: gridItemWidth), spacing: gridSpacing)], spacing: appGridShowLabels ? 32 : 22) {
+        if theme.appLayout == .springboard {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 16)], spacing: 20) {
                 ForEach(apps, id: \.self) { app in
                     if hidden {
-                        LCAppSkeletonIcon(showLabels: appGridShowLabels)
+                        LCAppSkeletonIcon(showLabels: true)
                     } else {
-                        LCAppBanner(appModel: app, delegate: self, appDataFolders: $sharedModel.appDataFolderNames, tweakFolders: $sharedModel.tweakFolderNames, interfaceStyle: .grid) { _ in
-                            cancelGridDrag(draggingApp: $draggingApp, cleanupID: $dragCleanupID)
-                        }
-                        .onDrag {
-                            draggingApp = app
-                            scheduleGridDragCleanup(draggingApp: $draggingApp, cleanupID: $dragCleanupID, delay: 30)
-                            return NSItemProvider(object: NSString(string: sharedAppSortManager.getUniqueIdentifier(for: app) ?? app.displayName))
-                        } preview: {
-                            IconImageView(icon: app.appInfo.iconIsDarkIcon(LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")))
-                                .frame(width: appGridShowLabels ? 72 : 84, height: appGridShowLabels ? 72 : 84)
-                        }
-                        .background {
-                            GeometryReader { proxy in
-                                Color.clear
-                                    .preference(key: LCGridAppFramePreferenceKey.self, value: gridFramePreference(for: app, proxy: proxy, coordinateSpace: gridCoordinateSpace))
-                            }
-                        }
+                        springboardCell(app: app)
                     }
                 }
                 .transition(.scale)
             }
-            .coordinateSpace(name: gridCoordinateSpace)
             .frame(maxWidth: .infinity)
-            .onPreferenceChange(LCGridAppFramePreferenceKey.self) { value in
-                if isHiddenAppGrid {
-                    hiddenGridAppFrames = value
-                } else {
-                    visibleGridAppFrames = value
-                }
-            }
-            .onDrop(of: [.text], delegate: LCGridDropDelegate(apps: apps, appFrames: appFrames, draggingApp: $draggingApp, dragCleanupID: $dragCleanupID, sortManager: sharedAppSortManager))
-        } else {
-            VStack(spacing: 8) {
+            .padding(.top, 8)
+        } else if appListInterfaceStyle == .grid {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(apps, id: \.self) { app in
                     if hidden {
                         LCAppSkeletonBanner()
+                    } else {
+                        gridCell(app: app)
+                    }
+                }
+                .transition(.scale)
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            VStack(spacing: appListInterfaceStyle == .compact ? 8 : LCDesign.Spacing.list) {
+                ForEach(apps, id: \.self) { app in
+                    if hidden {
+                        LCAppSkeletonBanner()
+                    } else if appListInterfaceStyle == .compact {
+                        compactRow(app: app)
                     } else {
                         appRow(app: app, isHidden: gridID == "hiddenApps")
                     }
@@ -2063,6 +2056,128 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         return [uniqueIdentifier: proxy.frame(in: .named(coordinateSpace))]
     }
     
+    @ViewBuilder
+    func springboardCell(app: LCAppModel) -> some View {
+        ZStack(alignment: .topLeading) {
+            LCSpringBoardAppCell(
+                appModel: app,
+                onLaunch: {
+                    Task {
+                        do { try await app.runApp() } catch {
+                            errorInfo = "\(error)"
+                            errorShow = true
+                        }
+                    }
+                },
+                onOpenSettings: { openNavigationView(view: AnyView(LCAppSettingsView(model: app))) },
+                onRemove: { removeApp(app: app) }
+            )
+            .allowsHitTesting(!isMultiSelectMode && !isDeleting)
+
+            if isMultiSelectMode {
+                let isSelected = selectedAppsForDeletion.contains(app)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(isSelected ? .green : .secondary)
+                    .font(.title3)
+                    .padding(2)
+                    .transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isMultiSelectMode, !isDeleting else { return }
+            withAnimation(.easeInOut(duration: 0.1)) {
+                if selectedAppsForDeletion.contains(app) {
+                    selectedAppsForDeletion.remove(app)
+                } else {
+                    selectedAppsForDeletion.insert(app)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    func gridCell(app: LCAppModel) -> some View {
+        ZStack(alignment: .topLeading) {
+            LCAppGridCell(
+                appModel: app,
+                onLaunch: {
+                    Task {
+                        do { try await app.runApp() } catch {
+                            errorInfo = "\(error)"
+                            errorShow = true
+                        }
+                    }
+                },
+                onOpenSettings: { openNavigationView(view: AnyView(LCAppSettingsView(model: app))) },
+                onRemove: { removeApp(app: app) }
+            )
+            .allowsHitTesting(!isMultiSelectMode && !isDeleting)
+
+            if isMultiSelectMode {
+                let isSelected = selectedAppsForDeletion.contains(app)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(isSelected ? .green : .secondary)
+                    .font(.title2)
+                    .padding(8)
+                    .transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isMultiSelectMode, !isDeleting else { return }
+            withAnimation(.easeInOut(duration: 0.1)) {
+                if selectedAppsForDeletion.contains(app) {
+                    selectedAppsForDeletion.remove(app)
+                } else {
+                    selectedAppsForDeletion.insert(app)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    func compactRow(app: LCAppModel) -> some View {
+        ZStack(alignment: .leading) {
+            LCAppCompactRow(
+                appModel: app,
+                onLaunch: {
+                    Task {
+                        do { try await app.runApp() } catch {
+                            errorInfo = "\(error)"
+                            errorShow = true
+                        }
+                    }
+                },
+                onOpenSettings: { openNavigationView(view: AnyView(LCAppSettingsView(model: app))) },
+                onRemove: { removeApp(app: app) }
+            )
+            .padding(.leading, isMultiSelectMode ? 36 : 0)
+            .animation(.easeInOut(duration: 0.2), value: isMultiSelectMode)
+            .allowsHitTesting(!isMultiSelectMode && !isDeleting)
+
+            if isMultiSelectMode {
+                let isSelected = selectedAppsForDeletion.contains(app)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(isSelected ? .green : .secondary)
+                    .font(.title2)
+                    .padding(.leading, 6)
+                    .transition(.opacity.combined(with: .move(edge: .leading)))
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isMultiSelectMode, !isDeleting else { return }
+            withAnimation(.easeInOut(duration: 0.1)) {
+                if selectedAppsForDeletion.contains(app) {
+                    selectedAppsForDeletion.remove(app)
+                } else {
+                    selectedAppsForDeletion.insert(app)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     func appRow(app: LCAppModel, isHidden: Bool) -> some View {
         VStack(spacing: 0) {

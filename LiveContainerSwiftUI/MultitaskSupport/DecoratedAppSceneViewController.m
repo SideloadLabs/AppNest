@@ -23,6 +23,89 @@
 - (BOOL)hook_createDirectoryAtPath:(NSString *)path withIntermediateDirectories:(BOOL)createIntermediates attributes:(NSDictionary *)attributes error:(NSError **)error;
 @end
 
+@interface LCDecoratedWindowStackView : UIStackView
+@property (nonatomic, weak) UIView *externalResizeHandle;
+@property (nonatomic, weak) UINavigationBar *externalNavigationBar;
+@end
+
+@implementation LCDecoratedWindowStackView
+
+- (UIView *)hitTestNavigationBarControlInView:(UIView *)view atPointInNavBar:(CGPoint)navPoint navBar:(UINavigationBar *)navBar {
+    for (UIView *subview in view.subviews.reverseObjectEnumerator) {
+        if (subview.hidden || !subview.userInteractionEnabled || subview.alpha <= 0.01) {
+            continue;
+        }
+        if ([subview isKindOfClass:UIControl.class] && [(UIControl *)subview isEnabled]) {
+            CGRect frameInNav = [subview convertRect:subview.bounds toView:navBar];
+            if (CGRectContainsPoint(CGRectInset(frameInNav, -4.0, -4.0), navPoint)) {
+                return subview;
+            }
+        }
+        if (subview.subviews.count > 0) {
+            UIView *nested = [self hitTestNavigationBarControlInView:subview atPointInNavBar:navPoint navBar:navBar];
+            if (nested) {
+                return nested;
+            }
+        }
+    }
+    return nil;
+}
+
+- (UIView *)hitTestNavigationBarAtPoint:(CGPoint)point withEvent:(UIEvent *)event {
+    UINavigationBar *navBar = self.externalNavigationBar;
+    if (!navBar || navBar.hidden || !navBar.userInteractionEnabled || navBar.alpha <= 0.01) {
+        return nil;
+    }
+    CGPoint navPoint = [self convertPoint:point toView:navBar];
+    if (CGRectContainsPoint(navBar.bounds, navPoint)) {
+        return [navBar hitTest:navPoint withEvent:event] ?: navBar;
+    }
+    if (CGRectContainsPoint(CGRectInset(navBar.bounds, -10.0, -10.0), navPoint)) {
+        return [self hitTestNavigationBarControlInView:navBar atPointInNavBar:navPoint navBar:navBar];
+    }
+    return nil;
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || !self.userInteractionEnabled || self.alpha <= 0.01) {
+        return NO;
+    }
+    if ([super pointInside:point withEvent:event]) {
+        return YES;
+    }
+    if ([self hitTestNavigationBarAtPoint:point withEvent:event] != nil) {
+        return YES;
+    }
+    UIView *handle = self.externalResizeHandle;
+    if (handle && !handle.hidden && handle.userInteractionEnabled && handle.alpha > 0.01) {
+        CGPoint handlePoint = [self convertPoint:point toView:handle];
+        if ([handle pointInside:handlePoint withEvent:event]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || !self.userInteractionEnabled || self.alpha <= 0.01) {
+        return nil;
+    }
+    UIView *navHit = [self hitTestNavigationBarAtPoint:point withEvent:event];
+    if (navHit) {
+        return navHit;
+    }
+    UIView *handle = self.externalResizeHandle;
+    if (handle && !handle.hidden && handle.userInteractionEnabled && handle.alpha > 0.01) {
+        CGPoint handlePoint = [self convertPoint:point toView:handle];
+        if ([handle pointInside:handlePoint withEvent:event]) {
+            return [handle hitTest:handlePoint withEvent:event] ?: handle;
+        }
+    }
+    return [super hitTest:point withEvent:event];
+}
+
+@end
+
 @interface DecoratedAppSceneViewController()
 @property(nonatomic) BOOL navBarIsOverlay;
 @property(nonatomic) BOOL lastConstraintBottomBar;
@@ -78,15 +161,41 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
             windowScene = candidateScene;
         }
     }
+@property(nonatomic) BOOL isObservingDefaults;
+@property(nonatomic) BOOL isObservingKeyboard;
+@property(nonatomic) CGFloat keyboardShiftY;
     return windowScene ? windowScene.interfaceOrientation : UIInterfaceOrientationPortrait;
+}
+
+static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
+    UIWindowScene *windowScene = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) {
+            continue;
+        }
+        UIWindowScene *candidateScene = (UIWindowScene *)scene;
+        if (candidateScene.activationState == UISceneActivationStateForegroundActive) {
+            windowScene = candidateScene;
+            break;
+        }
+        if (!windowScene) {
+            windowScene = candidateScene;
+        }
+    }
+    if (!windowScene) return UIInterfaceOrientationPortrait;
+    if (@available(iOS 16.0, *)) {
+        return windowScene.effectiveGeometry.interfaceOrientation;
+    }
+    return windowScene.interfaceOrientation;
 }
 
 //⭐️⭐️⭐️
 @implementation DecoratedAppSceneViewController
+@dynamic view;
 @synthesize mainStackView = _mainStackView;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
-    self.view = [[UIStackView alloc] initWithFrame:self.view.frame];
+    self.view = [[LCDecoratedWindowStackView alloc] initWithFrame:self.view.frame];
     [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
     [rootVC addChildViewController:self];
     
@@ -374,14 +483,37 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     return containerView;
 }
 
+- (void)setSpoofViewportEmulationEnabled:(BOOL)enabled {
+    BOOL shouldEnable = enabled && self.appSceneVC.hasSpoofedViewport;
+    if (self.appSceneVC.emulatedViewportEnabled == shouldEnable) {
+        return;
+    }
+    self.appSceneVC.emulatedViewportEnabled = shouldEnable;
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
+    if (!shouldEnable) {
+        self.appSceneVC.view.backgroundColor = UIColor.clearColor;
+        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(self.scaleRatio, self.scaleRatio);
+    }
+    __weak typeof(self) weakSelf = self;
+    [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (strongSelf.isMaximized) {
+            [strongSelf updateMaximizedSafeAreaWithSettings:settings];
+        } else {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        }
+    }];
+}
+
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
+    if (self.appSceneVC.emulatedViewportEnabled) {
+        self.appSceneVC.emulatedViewportEnabled = NO;
+    }
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
-    if(self.appSceneVC.usesHostingControllerAPI) {
-        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
-    } else {
-        self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(_scaleRatio, _scaleRatio, 1.0);
-    }
+    self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
     __weak typeof(self) weakSelf = self;
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         if(weakSelf.isMaximized) {
@@ -445,8 +577,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
             self.isMaximized = NO;
             [self updateVerticalConstraints];
             self.view.frame = newFrame;
-            self.view.layer.borderWidth = 1;
-            self.resizeHandle.alpha = 1;
+            [self updateWindowCornerStylingForMaximized:NO];
             self.moveHandle.alpha = 1;
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [self updateWindowedFrameWithSettings:settings];
@@ -463,9 +594,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.isMaximized = YES;
             [self updateVerticalConstraints];
-            
-            self.view.layer.borderWidth = 0;
-            self.resizeHandle.alpha = 0;
+            [self updateWindowCornerStylingForMaximized:YES];
             self.moveHandle.alpha = 0;
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [self updateMaximizedFrameWithSettings:settings];
@@ -487,10 +616,12 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         [dock removeRunningApp:self.dataUUID];
         
         self.view.layer.masksToBounds = NO;
+        [self willMoveToParentViewController:nil];
         [UIView transitionWithView:self.view duration:0.4 options:UIViewAnimationOptionTransitionCurlUp animations:^{
             self.view.hidden = YES;
         } completion:^(BOOL b){
             [self.view removeFromSuperview];
+            [self removeFromParentViewController];
         }];
         
         if(skipTerminationScreen) {
@@ -667,6 +798,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         return;
     }
     
+    [MultitaskDockManager.shared noteHostTouchActivity];
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         if([keyPath isEqualToString:@"LCMultitaskBottomWindowBar"]) {
@@ -821,6 +953,18 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         BOOL barHiddenNow = overlayMode ? forceHideInMaximized : hideWindowBar;
         self.navigationBar.alpha = barHiddenNow ? 0 : 1;
+    if ([keyPath isEqualToString:@"LCMultitaskEmulateSpoofViewport"]) {
+        BOOL enabled = [change[NSKeyValueChangeNewKey] boolValue];
+        dispatch_block_t applyBlock = ^{
+            [self setSpoofViewportEmulationEnabled:enabled];
+        };
+        if (NSThread.isMainThread) {
+            applyBlock();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), applyBlock);
+        }
+        return;
+    }
         self.navigationBar.hidden = barHiddenNow;
         self.navigationBar.userInteractionEnabled = !barHiddenNow;
 
@@ -835,6 +979,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
                 self.appSceneVC.shouldSkipDebounceOnce = YES;
                 __weak typeof(self) weakSelf = self;
                 [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        [self updateWindowCornerStylingForMaximized:self.isMaximized];
                     [weakSelf updateMaximizedFrameWithSettings:settings];
                 }];
             }
@@ -848,6 +993,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         // Hand the window name over to the button in overlay mode and take it back afterwards,
         // so we never show both at once.
         self.navigationItem.title = overlayMode ? nil : self.title;
+    self.keyboardShiftY = 0.0;
         [self.navigationItem setTitleMenuProvider:overlayMode ? nil : self.titleMenuProviderBlock];
         [self applyTitleBarItem];
 
@@ -858,6 +1004,17 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
             // floats over the app instead, then pin it to the safe area.
             if(!wasOverlay) {
                 if([self.mainStackView.arrangedSubviews containsObject:self.navigationBar]) {
+
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        [self.resizeHandle setResizing:YES];
+        [self.view.superview bringSubviewToFront:self.view];
+        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+        [feedback impactOccurred];
+    } else if (sender.state == UIGestureRecognizerStateEnded ||
+               sender.state == UIGestureRecognizerStateCancelled ||
+               sender.state == UIGestureRecognizerStateFailed) {
+        [self.resizeHandle setResizing:NO];
+    }
                     [self.mainStackView removeArrangedSubview:self.navigationBar];
                 }
                 [self.navigationBar removeFromSuperview];
@@ -869,6 +1026,32 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 
             UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
             self.navigationBarEdgeConstraint = bottomWindowBar
+- (void)updateWindowCornerStylingForMaximized:(BOOL)maximized {
+    CGFloat radius = maximized ? 0.0 : 18.0;
+    BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
+    CACornerMask topCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    CACornerMask bottomCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+
+    self.view.layer.masksToBounds = NO;
+    self.view.layer.cornerRadius = radius;
+    self.view.layer.cornerCurve = kCACornerCurveContinuous;
+    self.view.layer.borderWidth = maximized ? 0.0 : 1.0;
+    self.view.layer.shadowOpacity = maximized ? 0.0f : 0.28f;
+    self.view.layer.shadowRadius = 16.0;
+    self.view.layer.shadowOffset = CGSizeMake(0, 8);
+
+    self.navigationBar.layer.cornerRadius = 0.0;
+    self.navigationBar.layer.masksToBounds = NO;
+
+    self.appSceneVC.view.layer.cornerRadius = radius;
+    self.appSceneVC.view.layer.cornerCurve = kCACornerCurveContinuous;
+    self.appSceneVC.view.layer.masksToBounds = !maximized;
+    self.appSceneVC.view.layer.maskedCorners = bottomWindowBar ? topCorners : bottomCorners;
+
+    self.resizeHandle.alpha = maximized ? 0.0 : 1.0;
+    self.resizeHandle.userInteractionEnabled = !maximized;
+}
+
                 ? [self.navigationBar.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor]
                 : [self.navigationBar.topAnchor constraintEqualToAnchor:safeArea.topAnchor];
             self.navigationBarEdgeConstraint.constant = forceHideInMaximized ? (bottomWindowBar ? 44 : -44) : 0;
@@ -1047,6 +1230,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 - (void)updateOriginalFrame {
     if(_isMaximized) return;
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+    if (maxFrame.size.width <= 0 || maxFrame.size.height <= 0) return;
     // save origin as normalized coordinates
     self.originalFrame = CGRectMake(self.view.frame.origin.x / maxFrame.size.width, self.view.frame.origin.y / maxFrame.size.height, self.view.frame.size.width, self.view.frame.size.height);
 }

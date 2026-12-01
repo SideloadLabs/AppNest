@@ -1,4 +1,5 @@
 #import "FoundationPrivate.h"
+#import "LCBackupPolicyManager.h"
 #import "LCMachOUtils.h"
 #import "LCSharedUtils.h"
 #import "LCDebugLog.h"
@@ -19,9 +20,13 @@
 #import "Tweaks/Tweaks.h"
 #include <mach-o/ldsyms.h>
 #import "Tweaks/DeviceSpoofing.h"
+#if __has_include(<ptrauth.h>)
+#include <ptrauth.h>
+#endif
 
 extern char **environ;
 static int (*appMain)(int, char**, char**);
+static NSURL *sActiveContainerBookmarkURL;
 NSUserDefaults *lcUserDefaults;
 NSUserDefaults *lcSharedDefaults;
 NSString *lcAppGroupPath;
@@ -309,24 +314,25 @@ static NSDictionary *LCGuestAppInfoWithMergedAddonSettings(NSDictionary *appInfo
     return [merged copy];
 }
 
+static NSString *LCValidatedHomePath(void) {
+    const char *homePathCString = getenv("LC_HOME_PATH");
+    if(homePathCString == NULL || homePathCString[0] == '\0') {
+        NSLog(@"[LCBootstrap] LC_HOME_PATH is not set");
+        return nil;
+    }
+
+    NSString *homePath = [NSString stringWithUTF8String:homePathCString];
+    if(homePath == nil) {
+        NSLog(@"[LCBootstrap] LC_HOME_PATH is not valid UTF-8");
+    }
+    return homePath;
+}
+
 @implementation NSUserDefaults(LiveContainer)
 + (instancetype)lcUserDefaults {
     return lcUserDefaults;
 }
 + (instancetype)lcSharedDefaults {
-    // Was checking `lcUserDefaults` (the *other* global, from the accessor
-    // right above) instead of `lcSharedDefaults` itself. Guest processes
-    // never hit this: LiveContainerMain sets both globals directly and
-    // unconditionally at boot, so this lazy path never actually runs there.
-    // But the host app's own SwiftUI entry point (LiveContainerSwiftUIApp)
-    // never calls LiveContainerMain — and the host process is exactly where
-    // AppSceneViewController/DecoratedAppSceneViewController run for
-    // multitask hosting, reading LCForceLandscapeMode through this accessor.
-    // If anything in the host touched +lcUserDefaults first (setting that
-    // global non-nil), this guard would then skip initializing
-    // lcSharedDefaults forever, and every multitask-side Force Landscape
-    // Mode check would silently read nil -> NO regardless of what was
-    // actually written.
     if(!lcSharedDefaults) {
         lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName: [LCSharedUtils appGroupID]];
     }
@@ -373,7 +379,7 @@ static NSDictionary *LCGuestAppInfoWithMergedAddonSettings(NSDictionary *appInfo
 }
 @end
 
-static BOOL checkJITEnabled() {
+static BOOL checkJITEnabled(void) {
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
     return YES;
 #else
@@ -448,7 +454,6 @@ void overwriteMainNSBundle(NSBundle *newBundle) {
         void **_MergedGlobals = (void **)aarch64_emulate_adrp_add(mainBundleImpl[i], mainBundleImpl[i+1], (uint64_t)&mainBundleImpl[i]);
         if (!_MergedGlobals) continue;
 
-        // In iOS 17, adrp+add gives _MergedGlobals+4, so it uses ldur instruction instead of ldr
         if ((mainBundleImpl[i+4] & 0xFF000000) == 0xF8000000) {
             uint64_t ptr = (uint64_t)_MergedGlobals - 4;
             _MergedGlobals = (void **)ptr;
@@ -466,11 +471,11 @@ void overwriteMainNSBundle(NSBundle *newBundle) {
 }
 
 typedef struct {
-    void *gap_0x0[2];                  // 0x00, 0x08
-    char *mainExecutablePath_old;      // 0x10
-    void *gap_0x18;                    // 0x18
-    char *mainExecutablePath_18_4;     // 0x20
-    size_t mainExecutablePathLen_27_0; // 0x28
+    void *gap_0x0[4];                   // 0x00..0x18
+    char *mainExecutablePath;           // 0x20
+    size_t mainExecutablePathLen;       // 0x28
+    char *mainExecutablePathUnreal;     // 0x30
+    size_t mainExecutablePathUnrealLen; // 0x38
 } DyldConfig;
 typedef struct {
     void *gap_0x0;
@@ -512,8 +517,7 @@ int hook__NSGetExecutablePath_overwriteExecPath(DyldAPI* dyldApiInstancePtr, cha
 }
 
 void overwriteExecPath(const char *newExecPath) {
-    // dyld4 stores executable path in a different place (iOS 15.0 +)
-    // https://github.com/apple-oss-distributions/dyld/blob/ce1cc2088ef390df1c48a1648075bbd51c5bbc6a/dyld/DyldAPIs.cpp#L802
+    // Update dyld4 ProcessConfig mainExecutablePath in place
     int (*orig__NSGetExecutablePath)(void* dyldPtr, char* buf, uint32_t* bufsize);
     performHookDyldApi("_NSGetExecutablePath", 2, (void**)&orig__NSGetExecutablePath, hook__NSGetExecutablePath_overwriteExecPath);
     _NSGetExecutablePath((char*)newExecPath, NULL);
@@ -522,7 +526,7 @@ void overwriteExecPath(const char *newExecPath) {
 }
 
 static void *getAppEntryPoint(void *handle) {
-    uint32_t entryoff = 0;
+    uint64_t entryoff = 0;
     const struct mach_header_64 *header = (struct mach_header_64 *)getGuestAppHeader();
     uint8_t *imageHeaderPtr = (uint8_t*)header + sizeof(struct mach_header_64);
     struct load_command *command = (struct load_command *)imageHeaderPtr;
@@ -542,10 +546,10 @@ static void *getAppEntryPoint(void *handle) {
 NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]) {
     lcMainBundle = NSBundle.mainBundle;
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
-    [LCSharedUtils certificatePassword];
     isLiveProcess = true;
     lcAppUrlScheme = @"liveprocess";
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
+    BOOL jitLessConfigured = [LCSharedUtils isJITLessConfigured];
     lcAppGroupPath = [request[@"appGroupPath"] length] ? request[@"appGroupPath"] : nil;
     guestAppInfo = request[@"guestAppInfo"];
     guestContainerInfo = request[@"guestContainerInfo"];
@@ -564,16 +568,27 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     NSString *bundlePath = request[@"bundlePath"];
     NSString *homePath = request[@"containerPath"];
     NSString *lcHomePath = request[@"lcHomePath"];
+    if (bundlePath.length == 0 || homePath.length == 0) {
+        return @"Missing guest extension bundle or container path.";
+    }
 
     NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
+    if (!bundle || bundle.executablePath.length == 0) {
+        return @"Guest extension executable path not found.";
+    }
 
     lcGuestAppId = bundle.bundleIdentifier;
     NSString *originalHome = NSHomeDirectory();
-    setenv("LP_HOME_PATH", originalHome.fileSystemRepresentation, 1);
-    setenv("LC_HOME_PATH", lcHomePath.fileSystemRepresentation, 1);
+    if (originalHome.length > 0) {
+        setenv("LP_HOME_PATH", originalHome.fileSystemRepresentation, 1);
+    }
+    if (lcHomePath.length > 0) {
+        setenv("LC_HOME_PATH", lcHomePath.fileSystemRepresentation, 1);
+    }
     setenv("HOME", homePath.fileSystemRepresentation, 1);
     setenv("CFFIXED_USER_HOME", homePath.fileSystemRepresentation, 1);
     setenv("TMPDIR", [[homePath stringByAppendingPathComponent:@"tmp"] stringByAppendingString:@"/"].fileSystemRepresentation, 1);
+    [LCSharedUtils cacheProcessEnvironmentPaths];
     overwriteMainNSBundle(bundle);
     overwriteMainCFBundle();
     const char *executablePath = strdup(bundle.executablePath.fileSystemRepresentation);
@@ -642,7 +657,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
 
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
+    NSString *homePath = LCValidatedHomePath();
+    if(homePath == nil) {
+        return @"LC_HOME_PATH is unavailable.";
+    }
+    NSString *docPath = [homePath stringByAppendingPathComponent:@"Documents"];
     
     NSURL *appGroupFolder = nil;
     
@@ -718,6 +737,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
 
 
+    [LCSharedUtils cacheProcessEnvironmentPaths];
     // Setup tweak loader
     NSString *tweakFolder = nil;
     if (isSharedBundle) {
@@ -761,6 +781,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     const char *oldPath = *path;
     
     // Overwrite @executable_path
+    if (!appBundle.executablePath) {
+        return @"App's executable path not found. Please try force re-signing or reinstalling this app.";
+    }
     const char *appExecPath = appBundle.executablePath.fileSystemRepresentation;
     *path = appExecPath;
     overwriteExecPath(appExecPath);
@@ -794,8 +817,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                     bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
                     bool access = [bookmarkURL startAccessingSecurityScopedResource];
                     if(!bookmarkURL || !access) {
-                        return [@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@" stringByAppendingString:err.localizedDescription];
+                        return [NSString stringWithFormat:@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@", err.localizedDescription ?: @"unknown error"];
                     }
+                    sActiveContainerBookmarkURL = bookmarkURL;
                     [lcUserDefaults removeObjectForKey:@"error"];
                 }
                 break;
@@ -803,15 +827,24 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
     }
     
+    BOOL validContainerFolder = (dataUUID.length > 0 &&
+                                 [dataUUID rangeOfString:@"/"].location == NSNotFound &&
+                                 ![dataUUID isEqualToString:@"."] &&
+                                 ![dataUUID isEqualToString:@".."]);
     if(isSideStore) {
         if(isLiveProcess) {
             newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
             [lcUserDefaults removeObjectForKey:@"specifiedSideStoreContainerPath"];
+            if (newHomePath.length == 0) {
+                return @"SideStore container path not available. Please relaunch SideStore.";
+            }
         } else {
             newHomePath = [docPath stringByAppendingPathComponent:@"SideStore"];
         }
     } else if (bookmarkURL) {
         newHomePath = bookmarkURL.path;
+    } else if (!validContainerFolder) {
+        return [NSString stringWithFormat:@"Invalid container folder name: %@", dataUUID ?: @"(nil)"];
     } else if(isSharedBundle) {
         newHomePath = [NSString stringWithFormat:@"%@/Data/Application/%@", appGroupFolder.path, dataUUID];
         
@@ -820,52 +853,57 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     
+    NSString *kernelTmpDir = getenv("TMPDIR") ? @(getenv("TMPDIR")) : NSTemporaryDirectory();
+    if (kernelTmpDir.length > 1 && [kernelTmpDir hasSuffix:@"/"]) {
+        kernelTmpDir = [kernelTmpDir substringToIndex:kernelTmpDir.length - 1];
+    }
+
+    NSString *effectiveTmpDir = kernelTmpDir;
+    if (!isSideStore && validContainerFolder && kernelTmpDir.length > 0) {
+        NSString *containerTmp = [kernelTmpDir stringByAppendingPathComponent:dataUUID];
+        if ([fm createDirectoryAtPath:containerTmp withIntermediateDirectories:YES attributes:nil error:nil]) {
+            effectiveTmpDir = containerTmp;
+        }
+    }
+
     NSString *newTmpPath = [newHomePath stringByAppendingPathComponent:@"tmp"];
-    remove(newTmpPath.UTF8String);
-    symlink(getenv("TMPDIR"), newTmpPath.UTF8String);
-    
-    if([guestAppInfo[@"doSymlinkInbox"] boolValue]) {
-        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%s/%@-Inbox", getenv("TMPDIR"), [appBundle bundleIdentifier]];
+    [fm removeItemAtPath:newTmpPath error:nil];
+    symlink(effectiveTmpDir.UTF8String, newTmpPath.UTF8String);
+
+    if ([guestAppInfo[@"doSymlinkInbox"] boolValue] && kernelTmpDir.length > 0) {
+        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%@/%@-Inbox", kernelTmpDir, [appBundle bundleIdentifier]];
         NSString* inboxPath = [newHomePath stringByAppendingPathComponent:@"Inbox"];
-        
+
         if (![fm fileExistsAtPath:inboxPath]) {
             [fm createDirectoryAtPath:inboxPath withIntermediateDirectories:YES attributes:nil error:&error];
         }
-        if([fm fileExistsAtPath:inboxSymlinkPath]) {
+        if ([fm fileExistsAtPath:inboxSymlinkPath]) {
             NSString* fileType = [fm attributesOfItemAtPath:inboxSymlinkPath error:&error][NSFileType];
-            if(fileType == NSFileTypeDirectory) {
+            if (fileType == NSFileTypeDirectory) {
                 NSArray* contents = [fm contentsOfDirectoryAtPath:inboxSymlinkPath error:&error];
-                for(NSString* content in contents) {
+                for (NSString* content in contents) {
                     [fm moveItemAtPath:[inboxSymlinkPath stringByAppendingPathComponent:content] toPath:[inboxPath stringByAppendingPathComponent:content] error:&error];
                 }
                 [fm removeItemAtPath:inboxSymlinkPath error:&error];
             }
         }
-        
-
         symlink(inboxPath.UTF8String, inboxSymlinkPath.UTF8String);
-    } else {
-        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%s/%@-Inbox", getenv("TMPDIR"), [appBundle bundleIdentifier]];
+    } else if (kernelTmpDir.length > 0) {
+        NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%@/%@-Inbox", kernelTmpDir, [appBundle bundleIdentifier]];
         NSDictionary* targetAttribute = [fm attributesOfItemAtPath:inboxSymlinkPath error:&error];
-        if(targetAttribute) {
-            if(targetAttribute[NSFileType] == NSFileTypeSymbolicLink) {
-                [fm removeItemAtPath:inboxSymlinkPath error:&error];
-            }
+        if (targetAttribute && targetAttribute[NSFileType] == NSFileTypeSymbolicLink) {
+            [fm removeItemAtPath:inboxSymlinkPath error:&error];
         }
-
     }
-    
+
     setenv("CFFIXED_USER_HOME", newHomePath.UTF8String, 1);
     setenv("HOME", newHomePath.UTF8String, 1);
-    // we don't change TMP's env in case some apps clear cache by directly deleting the tmp folder,
-    // which if symlinked, the new tmp cannot be recreated (#1040, #1125) or the app may camplain about the tmp folder being a symlimk (#884)
+    if (!isSideStore && effectiveTmpDir.length > 0 && ![effectiveTmpDir isEqualToString:kernelTmpDir]) {
+        setenv("TMPDIR", [[effectiveTmpDir stringByAppendingString:@"/"] UTF8String], 1);
+    }
 
     // Setup directories
-    NSArray *dirList = @[@"Library/Caches", @"Library/Cookies", @"Documents", @"SystemData"];
-    for (NSString *dir in dirList) {
-        NSString *dirPath = [newHomePath stringByAppendingPathComponent:dir];
-        [fm createDirectoryAtPath:dirPath withIntermediateDirectories:YES attributes:nil error:nil];
-    }
+    [LCSharedUtils ensureContainerDirectoriesAtPath:newHomePath];
     
     NSString* containerInfoPath = [newHomePath stringByAppendingPathComponent:@"LCContainerInfo.plist"];
     guestContainerInfo = [NSDictionary dictionaryWithContentsOfFile:containerInfoPath];
@@ -886,7 +924,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     NSMutableArray<NSString *> *objcArgv = NSProcessInfo.processInfo.arguments.mutableCopy;
     objcArgv[0] = appBundle.executablePath;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wundeclared-selector"
     [NSProcessInfo.processInfo performSelector:@selector(setArguments:) withObject:objcArgv];
+#pragma clang diagnostic pop
     NSProcessInfo.processInfo.processName = appBundle.infoDictionary[@"CFBundleExecutable"];
     *_CFGetProgname() = NSProcessInfo.processInfo.processName.UTF8String;
     Class swiftNSProcessInfo = NSClassFromString(@"_NSSwiftProcessInfo");
@@ -904,6 +945,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(!isSideStore) {
         SecItemGuestHooksInit();
         NSFMGuestHooksInit();
+        initBackgroundKeepAlive();
     }
     // background-suspend lock fix should always run: it only protects against
     // RunningBoard killing the guest for held file locks, independent of the
@@ -1515,6 +1557,23 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         appExecPath = strdup(selected32bitLayerBundle.executablePath.UTF8String);
         overwriteExecPath(appExecPath);
     }
+    NSString *pendingDebugBundleId = [lcSharedDefaults stringForKey:@"LCDebugPendingBundleID"];
+    NSString *pendingDebugRelPath = [lcSharedDefaults stringForKey:@"LCDebugPendingRelativePath"];
+    const char *envDebugMode = getenv("LC_DEBUG_MODE");
+    BOOL pendingMatched =
+        (pendingDebugBundleId.length > 0 && ([pendingDebugBundleId isEqualToString:appBundle.bundleIdentifier] || [pendingDebugBundleId isEqualToString:lcGuestAppId])) ||
+        (pendingDebugRelPath.length > 0 && [pendingDebugRelPath isEqualToString:selectedApp]);
+    if (pendingMatched) {
+        [lcSharedDefaults removeObjectForKey:@"LCDebugPendingBundleID"];
+        [lcSharedDefaults removeObjectForKey:@"LCDebugPendingRelativePath"];
+    }
+    BOOL debugModeActive = (envDebugMode && envDebugMode[0] == '1') ||
+        [guestAppInfo[@"LCDebugModeEnabled"] boolValue] ||
+        pendingMatched;
+    if (debugModeActive) {
+        setenv("LC_DEBUG_MODE", "1", 1);
+    }
+
     if(![guestAppInfo[@"dontInjectTweakLoader"] boolValue]) {
         tweakLoaderLoaded = true;
     }
@@ -1603,6 +1662,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         return appError;
     }
 
+    if ([guestAppInfo[@"hideLiveContainer"] boolValue]) {
+        [LCSharedUtils cacheProcessEnvironmentPaths];
+        unsetenv("LC_HOME_PATH");
+        unsetenv("LP_HOME_PATH");
+        unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
+        unsetenv("DYLD_INSERT_LIBRARIES");
+    }
+
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
     int ret;
@@ -1616,7 +1683,16 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     return [NSString stringWithFormat:@"App returned from its main function with code %d.", ret];
 }
 
+__attribute__((visibility("default")))
+void LCRebindGlobalSymbol(void *replacee, void *replacement) {
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, replacee, replacement, nil);
+}
+
 static void exceptionHandler(NSException *exception) {
+    void (*recordDebugException)(NSException *) = (void (*)(NSException *))dlsym(RTLD_DEFAULT, "LCDebugAgentRecordUncaughtException");
+    if (recordDebugException) {
+        recordDebugException(exception);
+    }
     NSString *error = [NSString stringWithFormat:@"%@\nCall stack: %@", exception.reason, exception.callStackSymbols];
     if(isLiveProcess) {
         NSExtensionContext *context = [NSClassFromString(@"LiveProcessHandler") extensionContext];
@@ -1637,7 +1713,12 @@ int LiveContainerMain(int argc, char *argv[]) {
     // As early as possible, before any tweak/hook installation below, so
     // nothing gets missed -- see LCDebugLog.h.
     LCDebugLogInstall(isLiveProcess ? @"guest" : @"host");
-    setenv("LC_HOME_PATH", getenv("HOME"), 0);
+    const char *processHome = getenv("HOME");
+    if(processHome != NULL && processHome[0] != '\0') {
+        setenv("LC_HOME_PATH", processHome, 0);
+    } else {
+        NSLog(@"[LCBootstrap] HOME is not set; LC_HOME_PATH was not initialized");
+    }
 
     NSString *selectedApp = [lcUserDefaults stringForKey:@"selected"];
     NSString *selectedContainer = [lcUserDefaults stringForKey:@"selectedContainer"];
@@ -1674,19 +1755,34 @@ int LiveContainerMain(int argc, char *argv[]) {
     
     // we put all files in app group after fixing 0xdead10cc. This call is here in case user upgraded lc with app's data in private Library/SharedDocuments
     [LCSharedUtils moveSharedAppFolderBack];
+
+    if(!isLiveProcess) {
+        NSString *homePath = LCValidatedHomePath();
+        if(homePath) {
+            LCBackupPolicy policy = [LCBackupPolicyManager policyFromUserDefaults:lcSharedDefaults];
+            [LCBackupPolicyManager applyPolicy:policy
+                                     toHomeURL:[NSURL fileURLWithPath:homePath isDirectory:YES]
+                                   appGroupURL:[LCSharedUtils appGroupPath]];
+        }
+    }
     
     if(lastLaunchDataUUID) {
         NSString* lastLaunchType = [lcUserDefaults objectForKey:@"lastLaunchType"];
-        NSString* preferencesTo;
+        NSString* preferencesTo = nil;
         if([lastLaunchType isEqualToString:@"Shared"]) {
             preferencesTo = [LCSharedUtils.appGroupPath.path stringByAppendingPathComponent:[NSString stringWithFormat:@"LiveContainer/Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
         } else {
-            NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
-            preferencesTo = [docPath stringByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
+            NSString *homePath = LCValidatedHomePath();
+            if(homePath) {
+                NSString *docPath = [homePath stringByAppendingPathComponent:@"Documents"];
+                preferencesTo = [docPath stringByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
+            }
         }
         // recover preferences
         // this is not needed anymore, it's here for backward competability
-        [LCSharedUtils dumpPreferenceToPath:preferencesTo dataUUID:lastLaunchDataUUID];
+        if(preferencesTo) {
+            [LCSharedUtils dumpPreferenceToPath:preferencesTo dataUUID:lastLaunchDataUUID];
+        }
         if(!isLiveProcess) {
             [lcUserDefaults removeObjectForKey:@"lastLaunchDataUUID"];
             [lcUserDefaults removeObjectForKey:@"lastLaunchType"];
@@ -1740,7 +1836,11 @@ int LiveContainerMain(int argc, char *argv[]) {
             }
             
             NSURL* url = [NSURL URLWithString:urlStr];
-            if([[NSClassFromString(@"UIApplication") sharedApplication] canOpenURL:url]){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            BOOL canOpen = [[NSClassFromString(@"UIApplication") sharedApplication] canOpenURL:url];
+#pragma clang diagnostic pop
+            if(canOpen){
                 [[NSClassFromString(@"UIApplication") sharedApplication] openURL:url options:@{} completionHandler:nil];
                 
                 NSString *launchUrl = [lcUserDefaults stringForKey:@"launchAppUrlScheme"];
@@ -1821,7 +1921,7 @@ int LiveContainerMain(int argc, char *argv[]) {
     NSCAssert(LiveContainerSwiftUIHandle, @"%s", dlerror());
     
     if(sideStoreExist) {
-        void* sideStoreHandle = dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
+        (void)dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
     }
 
     if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {
@@ -1834,6 +1934,7 @@ int LiveContainerMain(int argc, char *argv[]) {
             tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
         }
         setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+    [LCSharedUtils cacheProcessEnvironmentPaths];
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
         extern void DyldHookLoadableIntoProcess(void);
         DyldHookLoadableIntoProcess();

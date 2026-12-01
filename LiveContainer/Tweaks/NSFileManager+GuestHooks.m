@@ -11,6 +11,12 @@ BOOL strictTestMode = NO;
 static NSString *extensionParentContainerPath;
 void* webKitHeader = 0;
 
+void NSFMGuestExtensionHooksInit(NSString *parentContainerPath) {
+    extensionParentContainerPath = parentContainerPath;
+    isolateAppGroup = [NSUserDefaults.guestContainerInfo[@"isolateAppGroup"] boolValue];
+    swizzle(NSFileManager.class, @selector(containerURLForSecurityApplicationGroupIdentifier:), @selector(hook_containerURLForSecurityApplicationGroupIdentifier:));
+}
+
 static NSString *LCSanitizedGroupIdentifier(NSString *groupIdentifier) {
     if (![groupIdentifier isKindOfClass:NSString.class] || groupIdentifier.length == 0) {
         return @"lc.unknown.group";
@@ -58,12 +64,6 @@ static void LCEnsureGroupContainerScaffold(NSURL *containerURL) {
     [fm createDirectoryAtURL:cachesURL withIntermediateDirectories:YES attributes:nil error:nil];
 }
 
-void NSFMGuestExtensionHooksInit(NSString *parentContainerPath) {
-    extensionParentContainerPath = parentContainerPath;
-    isolateAppGroup = [NSUserDefaults.guestContainerInfo[@"isolateAppGroup"] boolValue];
-    swizzle(NSFileManager.class, @selector(containerURLForSecurityApplicationGroupIdentifier:), @selector(hook_containerURLForSecurityApplicationGroupIdentifier:));
-}
-
 void NSFMGuestHooksInit(void) {
     NSDictionary* infoDict = [NSUserDefaults guestContainerInfo];
     strictTestMode = [infoDict[@"strictTestMode"] boolValue];
@@ -81,8 +81,11 @@ void NSFMGuestHooksInit(void) {
     if(!webKitHeader) {
         dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_GLOBAL);
         webKitHeader = LCGetLoadedImageHeader(0, "/System/Library/Frameworks/WebKit.framework/WebKit");
-        saveCachedSymbol(@"webKitHeader", dscPtr, webKitHeader-dscPtr);
+        if (webKitHeader && dscPtr) {
+            saveCachedSymbol(@"webKitHeader", dscPtr, (uintptr_t)webKitHeader - (uintptr_t)dscPtr);
+        }
     }
+    updateWebKitTextBounds();
     
     swizzle(NSFileManager.class, @selector(createDirectoryAtPath:withIntermediateDirectories:attributes:error:), @selector(hook_createDirectoryAtPath:withIntermediateDirectories:attributes:error:));
     
@@ -97,7 +100,7 @@ void NSFMGuestHooksInit(void) {
         LCEnsureGroupContainerScaffold(appGroupURL);
         return appGroupURL;
     }
-    NSString *safeGroupIdentifier = LCSanitizedGroupIdentifier(groupIdentifier);
+NSString *safeGroupIdentifier = LCSanitizedGroupIdentifier(groupIdentifier);
     NSURL *baseURL = LCBaseGroupContainerURL();
     [NSFileManager.defaultManager createDirectoryAtURL:baseURL withIntermediateDirectories:YES attributes:nil error:nil];
     NSURL *result = [baseURL URLByAppendingPathComponent:safeGroupIdentifier isDirectory:YES];

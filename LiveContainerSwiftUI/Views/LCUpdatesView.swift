@@ -101,6 +101,37 @@ struct LCUpdatesView: View {
         Task { await updateAll() }
     }
 
+    @ObservedObject private var theme = LCTheme.shared
+
+    @ViewBuilder
+    private var updateRows: some View {
+        ForEach(updateEntries) { entry in
+            let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
+            let isQueued         = queuedBundleIds.contains(bundleId)
+            UpdateBannerView(
+                app: entry.app,
+                newVersion: entry.newVersion,
+                isQueued: isQueued,
+                isMultiSelectMode: isMultiSelectMode,
+                isSelected: selectedEntryIds.contains(entry.id),
+                layout: theme.appLayout,
+                onUpdate: {
+                    queueUpdate(entry: entry)
+                },
+                onRequestIgnore: {
+                    ignoreConfirmEntry = entry
+                },
+                onToggleSelect: {
+                    if selectedEntryIds.contains(entry.id) {
+                        selectedEntryIds.remove(entry.id)
+                    } else {
+                        selectedEntryIds.insert(entry.id)
+                    }
+                }
+            )
+        }
+    }
+
     // ── Body ──────────────────────────────────────────────────────────────────
 
     var body: some View {
@@ -128,30 +159,15 @@ struct LCUpdatesView: View {
                         .frame(maxWidth: .infinity, minHeight: 300)
 
                     } else {
-                        VStack(spacing: 8) {
-                            ForEach(updateEntries) { entry in
-                                let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
-                                let isQueued         = queuedBundleIds.contains(bundleId)
-                                UpdateBannerView(
-                                    app: entry.app,
-                                    newVersion: entry.newVersion,
-                                    isQueued: isQueued,
-                                    isMultiSelectMode: isMultiSelectMode,
-                                    isSelected: selectedEntryIds.contains(entry.id),
-                                    onUpdate: {
-                                        queueUpdate(entry: entry)
-                                    },
-                                    onRequestIgnore: {
-                                        ignoreConfirmEntry = entry
-                                    },
-                                    onToggleSelect: {
-                                        if selectedEntryIds.contains(entry.id) {
-                                            selectedEntryIds.remove(entry.id)
-                                        } else {
-                                            selectedEntryIds.insert(entry.id)
-                                        }
-                                    }
-                                )
+                        Group {
+                            if theme.appLayout == .grid || theme.appLayout == .springboard {
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                                    updateRows
+                                }
+                            } else {
+                                VStack(spacing: theme.appLayout == .compact ? 8 : LCDesign.Spacing.list) {
+                                    updateRows
+                                }
                             }
                         }
                         .id(ignoreRefreshTick)
@@ -160,6 +176,7 @@ struct LCUpdatesView: View {
                         .padding(.bottom, 80)
                     }
                 }
+                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .navigationTitle("lc.tabView.updates".loc)
                 .modifier(UpdatesToolbarModifier(
                     isMultiSelectMode: $isMultiSelectMode,
@@ -449,16 +466,16 @@ private struct UpdatesToolbarModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
                 // Separate ToolbarItems (rather than one ToolbarItemGroup) so
                 // these two don't get visually merged into a single shared
                 // capsule/border by the system toolbar styling.
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesEnterSelectButton(show: showSelectRow, isMultiSelectMode: $isMultiSelectMode)
                 }
                 // iOS 26's Liquid Glass toolbar visually groups adjacent
@@ -466,23 +483,23 @@ private struct UpdatesToolbarModifier: ViewModifier {
                 // them being separate ToolbarItems — a plain spacer between
                 // them is what actually breaks that grouping. Only available
                 // here, hence this whole branch being iOS-26-gated.
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarSpacer(.fixed, placement: .navigationBarTrailing)
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesUpdateAllButton(show: showSelectRow, isUpdatingAll: isUpdatingAll, isDisabled: isUpdateAllDisabled, action: onUpdateAll)
                 }
             }
         } else {
             content.toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesEnterSelectButton(show: showSelectRow, isMultiSelectMode: $isMultiSelectMode)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     UpdatesUpdateAllButton(show: showSelectRow, isUpdatingAll: isUpdatingAll, isDisabled: isUpdateAllDisabled, action: onUpdateAll)
                 }
             }
@@ -589,6 +606,15 @@ private struct UpdatesUpdateAllButton: View {
     }
 }
 
+/// Subtle press feedback matching the app banner's run control.
+private struct LCPressScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
 private struct UpdateBannerView: View {
     let app: LCAppModel
     let newVersion: AltStoreSourceAppVersion
@@ -605,6 +631,8 @@ private struct UpdateBannerView: View {
     let onRequestIgnore: () -> Void
     /// Called when this banner is tapped while in multiselect mode.
     let onToggleSelect: () -> Void
+    /// Apps-tab layout (List / Grid / Compact) so Updates matches the rest of the app.
+    let layout: LCAppLayoutMode
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon",  store: LCUtils.appGroupUserDefault) var darkModeIcon  = false
@@ -618,6 +646,7 @@ private struct UpdateBannerView: View {
          isQueued: Bool,
          isMultiSelectMode: Bool = false,
          isSelected: Bool = false,
+         layout: LCAppLayoutMode = .list,
          onUpdate: @escaping () -> Void,
          onRequestIgnore: @escaping () -> Void,
          onToggleSelect: @escaping () -> Void = {}) {
@@ -626,6 +655,7 @@ private struct UpdateBannerView: View {
         self.isQueued   = isQueued
         self.isMultiSelectMode = isMultiSelectMode
         self.isSelected = isSelected
+        self.layout     = layout
         self.onUpdate   = onUpdate
         self.onRequestIgnore = onRequestIgnore
         self.onToggleSelect = onToggleSelect
@@ -638,36 +668,55 @@ private struct UpdateBannerView: View {
 
     private var tintColor: Color  { dynamicColors ? mainColor      : Color("FontColor") }
     private var textColor: Color  { tintColor.readableTextColor() }
-    private var bgColor: Color    { dynamicColors ? mainColor.opacity(0.5) : Color("AppBannerBG") }
+    /// Icon-colour wash (same tokens as the app banner) over a neutral grouped surface.
+    private var washColor: Color  { dynamicColors ? mainColor : Color("FontColor") }
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: LCDesign.Radius.card, style: .continuous)
+    }
 
-    var body: some View {
+    private var listLayout: some View {
         HStack {
             // Left: icon + text info
             HStack(spacing: 12) {
                 Image(uiImage: icon)
                     .resizable()
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerSize: CGSize(width: 16, height: 16)))
+                    .frame(width: LCDesign.Size.icon, height: LCDesign.Size.icon)
+                    .clipShape(RoundedRectangle(cornerRadius: LCDesign.Radius.icon, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: LCDesign.Radius.icon, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 1)
+                    }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(app.appInfo.displayName())
-                        .font(.system(size: 16)).bold()
-                        .foregroundColor(textColor)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
 
                     Text("\(app.appInfo.version() ?? "?") → \(newVersion.version)  ·  \(app.appInfo.bundleIdentifier() ?? "")")
-                        .font(.system(size: 12))
-                        .foregroundColor(.gray)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
 
                     if let container = app.uiSelectedContainer {
-                        Text(container.name)
-                            .font(.system(size: 12))
+                        // Folder name colour intentionally unchanged (blue).
+                        Label(container.name, systemImage: "folder.fill")
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundColor(.blue)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: LCDesign.Radius.chip, style: .continuous)
+                                    .fill(Color.blue.opacity(0.14))
+                            )
+                            .padding(.top, 3)
                     }
                     if let notes = newVersion.localizedDescription, !notes.isEmpty {
                         Text(notes)
                             .font(.system(size: 11))
-                            .foregroundColor(textColor.opacity(0.8))
+                            .foregroundColor(.secondary)
                             .lineLimit(2)
                     }
                 }
@@ -691,34 +740,125 @@ private struct UpdateBannerView: View {
             } else {
                 Button(action: onUpdate) {
                     Text("lc.updates.update".loc)
-                        .bold()
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                        .frame(height: 32)
-                        .padding(.horizontal, 16)
                         .minimumScaleFactor(0.1)
+                        .frame(width: LCDesign.Size.runButton.width, height: LCDesign.Size.runButton.height)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LCPressScaleButtonStyle())
                 .background(Capsule().fill(tintColor))
                 .clipShape(Capsule())
                 .transition(.opacity)
             }
         }
-        .padding()
-        .frame(minHeight: 88)
+        .padding(.horizontal, LCDesign.Spacing.cardInset)
+        .padding(.vertical, 10)
+        .frame(minHeight: LCDesign.Size.bannerHeight)
+    }
+
+    private func iconView(size: CGFloat, radius: CGFloat) -> some View {
+        Image(uiImage: icon)
+            .resizable()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func actionControl(width: CGFloat, height: CGFloat) -> some View {
+        if isMultiSelectMode {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 22))
+                .foregroundColor(isSelected ? tintColor : .secondary)
+        } else if isQueued {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 24))
+                .foregroundColor(tintColor)
+        } else {
+            Button(action: onUpdate) {
+                Text("lc.updates.update".loc)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.1)
+                    .frame(width: width, height: height)
+            }
+            .buttonStyle(LCPressScaleButtonStyle())
+            .background(Capsule().fill(tintColor))
+            .clipShape(Capsule())
+        }
+    }
+
+    private var compactLayout: some View {
+        HStack(spacing: 12) {
+            iconView(size: 36, radius: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.appInfo.displayName())
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Text("\(app.appInfo.version() ?? "?") → \(newVersion.version)")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            .allowsHitTesting(false)
+            Spacer(minLength: 8)
+            actionControl(width: 64, height: 28)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var gridLayout: some View {
+        VStack(spacing: 8) {
+            iconView(size: 56, radius: 14)
+            Text(app.appInfo.displayName())
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+            Text("\(app.appInfo.version() ?? "?") → \(newVersion.version)")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+            actionControl(width: 72, height: 28)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 150)
+    }
+
+    @ViewBuilder
+    private var layoutContent: some View {
+        switch layout {
+        case .list: listLayout
+        case .compact: compactLayout
+        case .grid, .springboard: gridLayout
+        }
+    }
+
+    var body: some View {
+        layoutContent
         .animation(.easeInOut(duration: 0.2), value: isQueued)
         .animation(.easeInOut(duration: 0.2), value: isMultiSelectMode)
         .background {
-            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                .fill(bgColor)
+            let alphas = LCDesign.washAlphas(isDark: colorScheme == .dark)
+            cardShape
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                .overlay {
+                    cardShape.fill(LinearGradient(
+                        colors: [washColor.opacity(alphas.start), washColor.opacity(alphas.end)],
+                        startPoint: .leading, endPoint: .trailing))
+                }
+                .overlay {
+                    cardShape.strokeBorder(washColor.opacity(colorScheme == .dark ? 0.30 : 0.22), lineWidth: 1)
+                }
         }
         .overlay {
             if isMultiSelectMode && isSelected {
-                RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                    .stroke(tintColor, lineWidth: 2)
+                cardShape.stroke(tintColor, lineWidth: 2)
             }
         }
-        .contentShape(RoundedRectangle(cornerSize: CGSize(width: 22, height: 22)))
+        .contentShape(cardShape)
         .onTapGesture {
             if isMultiSelectMode {
                 onToggleSelect()

@@ -11,112 +11,17 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     init() {
-        let fm = FileManager()
-        var tempApps: [LCAppModel] = []
-        var tempArm32EmuApps: [LCAppModel] = []
-        var tempHiddenApps: [LCAppModel] = []
-
         // Cleanup stale export temp artifacts from previous runs/interrupted shares.
-        cleanupStaleExportArtifacts(fileManager: fm)
+        cleanupStaleExportArtifacts(fileManager: FileManager())
 
-        do {
-            // load apps
-            try fm.createDirectory(at: LCPath.bundlePath, withIntermediateDirectories: true)
-            let appDirs = try fm.contentsOfDirectory(atPath: LCPath.bundlePath.path)
-            for appDir in appDirs {
-                if !appDir.hasSuffix(".app") {
-                    continue
-                }
-                let newApp = LCAppInfo(bundlePath: "\(LCPath.bundlePath.path)/\(appDir)")!
-                newApp.relativeBundlePath = appDir
-                newApp.isShared = false
-                let model = LCAppModel(appInfo: newApp)
-                if newApp.isHidden {
-                    tempHiddenApps.append(model)
-                } else {
-                    tempApps.append(LCAppModel(appInfo: newApp))
-                }
-                if newApp.is32bitEmulator {
-                    tempArm32EmuApps.append(model)
-                }
-            }
-            if LCPath.lcGroupDocPath != LCPath.docPath {
-                try fm.createDirectory(at: LCPath.lcGroupBundlePath, withIntermediateDirectories: true)
-                let appDirsShared = try fm.contentsOfDirectory(atPath: LCPath.lcGroupBundlePath.path)
-                for appDir in appDirsShared {
-                    if !appDir.hasSuffix(".app") {
-                        continue
-                    }
-                    let newApp = LCAppInfo(bundlePath: "\(LCPath.lcGroupBundlePath.path)/\(appDir)")!
-                    newApp.relativeBundlePath = appDir
-                    newApp.isShared = true
-                    let model = LCAppModel(appInfo: newApp)
-                    if newApp.isHidden {
-                        tempHiddenApps.append(model)
-                    } else {
-                        tempApps.append(LCAppModel(appInfo: newApp))
-                    }
-                    if newApp.is32bitEmulator {
-                        tempArm32EmuApps.append(model)
-                    }
-                }
-            }
-        } catch {
-            NSLog("[LC] error:\(error)")
-        }
-        
-        DataManager.shared.model.apps = tempApps
-        DataManager.shared.model.arm32EmuApps = tempArm32EmuApps
-        DataManager.shared.model.hiddenApps = tempHiddenApps
-        if let tempURLSchemes {
-            UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
-        }
-        Task {
-            await Self.initMiscellaneous()
-        }
-    }
-    private static func initMiscellaneous() async {
-        let fm = FileManager()
-        var tempAppDataFolderNames : [String] = []
-        var tempTweakFolderNames : [String] = []
+        DataManager.shared.loadWorkspaceData()
 
-        do {
-            // load document folders
-            try fm.createDirectory(at: LCPath.dataPath, withIntermediateDirectories: true)
-            let dataDirs = try fm.contentsOfDirectory(atPath: LCPath.dataPath.path)
-            for dataDir in dataDirs {
-                let dataDirUrl = LCPath.dataPath.appendingPathComponent(dataDir)
-                if !dataDirUrl.hasDirectoryPath {
-                    continue
-                }
-                tempAppDataFolderNames.append(dataDir)
+        // Re-start the built-in HTTP API server when it was left enabled.
+        if LCUtils.appGroupUserDefault.bool(forKey: "LCHTTPServerEnabled") {
+            DispatchQueue.main.async {
+                LCHTTPServer.shared.startIfEnabled()
             }
-            
-            // load tweak folders
-            try fm.createDirectory(at: LCPath.tweakPath, withIntermediateDirectories: true)
-            let tweakDirs = try fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)
-            for tweakDir in tweakDirs {
-                // .lc_shared_jbroot (DebImporter's cross-package resource mirror) is a
-                // real directory sitting at this same top level, not a tweak folder the
-                // user picked or created -- skip anything dotfile-prefixed here so it
-                // doesn't show up as a selectable tweak folder in the per-app picker.
-                if tweakDir.hasPrefix(".") {
-                    continue
-                }
-                let tweakDirUrl = LCPath.tweakPath.appendingPathComponent(tweakDir)
-                if !tweakDirUrl.hasDirectoryPath {
-                    continue
-                }
-                let folderName = tweakDir.hasSuffix(".disabled") ? String(tweakDir.dropLast(".disabled".count)) : tweakDir
-                tempTweakFolderNames.append(folderName)
-            }
-        } catch {
-            NSLog("[LC] error:\(error)")
         }
-        
-        DataManager.shared.model.appDataFolderNames = tempAppDataFolderNames
-        DataManager.shared.model.tweakFolderNames = tempTweakFolderNames
-        DataManager.shared.model.syncSharedGuestURLIndex()
     }
     
     var body: some Scene {
@@ -125,6 +30,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .environmentObject(DataManager.shared.model)
                 .environmentObject(LCAppSortManager.shared)
+                .modifier(LCHostSystemOverlayModifier())
         }
         
         if UIApplication.shared.supportsMultipleScenes, #available(iOS 16.1, *) {

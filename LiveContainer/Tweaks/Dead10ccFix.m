@@ -9,11 +9,11 @@
 #include <unistd.h>
 #include "./libproc.h"
 #include <sys/stat.h>
-#include <sys/xattr.h>
 #include "./proc_info.h"
 #include <fcntl.h>
 #include <spawn.h>
 #include <dlfcn.h>
+#import "LCBackgroundKeepAlive.h"
 @import Foundation;
 
 //extern int _sqlite3_lockstate(const char *path, int pid);
@@ -22,6 +22,7 @@
 @property(nonatomic) BOOL methodInited;
 @property(nonatomic) int deboundeToken;
 - (void)handleAppDidEnterBackground:(NSNotification *)notification;
+- (void)handleAppDidEnterBackgroundReal;
 - (void)handleAppDidEnterBackgroundReal;
 - (void)_handleTaskCompletionAndTerminate:(id)arg1;
 @end
@@ -81,7 +82,6 @@ void initDead10ccFix(void) {
     int pid = getpid();
     int pidinfo_size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
     if (pidinfo_size <= 0) {
-        // _rbs_process_log with strerr
         return nil;
     }
 
@@ -95,28 +95,23 @@ void initDead10ccFix(void) {
         return nil;
     }
 
-    NSMutableSet *openFilePaths = [NSMutableSet set];
+    NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *openFileFds = [NSMutableDictionary dictionary];
 
-    if (pidinfo_size >= 8) {
-        uint64_t count = pidinfo_size / sizeof(struct proc_fdinfo);
+    if (pidinfo_size >= (int)sizeof(struct proc_fdinfo)) {
+        uint64_t count = (uint64_t)pidinfo_size / sizeof(struct proc_fdinfo);
         struct proc_fdinfo *fdinfo = (struct proc_fdinfo *)pidinfo;
-        
-        while (count--) {
-            if (fdinfo->proc_fdtype == PROX_FDTYPE_VNODE) {
-                struct vnode_fdinfowithpath vnodeinfo;
-                //memset(&vnodeinfo, 0, 0x200); // TODO: Why not sizeof(vnodeinfo)?
-                int vnodeinfo_size = proc_pidfdinfo(pid, fdinfo->proc_fd, PROC_PIDFDVNODEPATHINFO, &vnodeinfo, sizeof(vnodeinfo));
-                if (vnodeinfo_size == 0) {
-                    // _rbs_process_log with %{public}@ proc_pidfdinfo failed for fd %d with errno %d
-                    continue;
-                } else if (vnodeinfo_size < sizeof(vnodeinfo)) {
-                    // _rbs_process_log with %{public}@ Weird size (%d != %lu) for fd %d
+
+        for (uint64_t i = 0; i < count; i++) {
+            struct proc_fdinfo *entry = &fdinfo[i];
+            if (entry->proc_fdtype == PROX_FDTYPE_VNODE) {
+                struct vnode_fdinfowithpath vnodeinfo = {0};
+                int vnodeinfo_size = proc_pidfdinfo(pid, entry->proc_fd, PROC_PIDFDVNODEPATHINFO, &vnodeinfo, sizeof(vnodeinfo));
+                if (vnodeinfo_size <= 0 || vnodeinfo_size < (int)sizeof(vnodeinfo)) {
                     continue;
                 }
 
-                int64_t pathlen = strlen(vnodeinfo.pvip.vip_path);
-                if (pathlen == 0) {
-                    // _rbs_process_log with%{public}@ nodeFDInfo.pvip.vip_path is empty for one fd
+                size_t pathlen = strnlen(vnodeinfo.pvip.vip_path, sizeof(vnodeinfo.pvip.vip_path));
+                if (pathlen == 0 || pathlen == sizeof(vnodeinfo.pvip.vip_path)) {
                     continue;
                 }
 
@@ -220,31 +215,71 @@ void initDead10ccFix(void) {
 }
 
 - (void)handleAppDidEnterBackground:(NSNotification *)notification {
-    if(!_methodInited) {
-        _methodInited = YES;
-        // hack: steal -[UIApplication _handleTaskCompletionAndTerminate:]
-        Class class = NSClassFromString(@"UIApplication");
-        SEL sel = @selector(_handleTaskCompletionAndTerminate:);
-        Method method = class_getInstanceMethod(class, sel);
-        class_addMethod(Dead10ccFix.class, sel, method_getImplementation(method), method_getTypeEncoding(method));
+    // When the app opted into background keep-alive we must not run the
+    // terminate-after-background-task dance; only tag locked files so
+    // runningboard does not treat them as a deadlock.
+    if (LCIsBackgroundKeepAliveEnabled()) {
+        [self handleAppDidEnterBackgroundReal];
+        return;
     }
-    // this will call _UIApplicationCallWhenBackgroundTaskCountReachesZero which calls _terminateWithStatus: when no background tasks are left
-    [self _handleTaskCompletionAndTerminate:self];
+- (void)handleAppDidBecomeActive:(NSNotification *)notification {
+    dispatch_block_t activeBlock = ^{
+        self.deboundeToken += 1;
+        self.backgroundRescanCount = 0;
+    };
+    if ([NSThread isMainThread]) {
+        activeBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), activeBlock);
+    }
+}
+
+    dispatch_block_t handleBlock = ^{
+        self.backgroundRescanCount = 0;
+        if(!self->_methodInited) {
+            self->_methodInited = YES;
+            // hack: steal -[UIApplication _handleTaskCompletionAndTerminate:]
+            Class class = NSClassFromString(@"UIApplication");
+            SEL sel = @selector(_handleTaskCompletionAndTerminate:);
+            Method method = class_getInstanceMethod(class, sel);
+            if(method) {
+                class_addMethod(Dead10ccFix.class, sel, method_getImplementation(method), method_getTypeEncoding(method));
+            }
+        }
+        // this will call _UIApplicationCallWhenBackgroundTaskCountReachesZero which calls _terminateWithStatus: when no background tasks are left
+        if ([self respondsToSelector:@selector(_handleTaskCompletionAndTerminate:)]) {
+            [self _handleTaskCompletionAndTerminate:self];
+        } else {
+            [self handleAppDidEnterBackgroundReal];
+        }
+    };
+    if ([NSThread isMainThread]) {
+        handleBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), handleBlock);
+    }
 }
 
 - (void)_terminateWithStatus:(int)status {
-    // Fake implementation from UIApplication
-//    NSLog(@"[LC] _handleTaskCompletionAndTerminate");
     [self handleAppDidEnterBackgroundReal];
-    //    NSLog(@"Backtrace: %@", [NSThread performSelector:@selector(ams_symbolicatedCallStackSymbols)]);
-    if([[NSClassFromString(@"UIApplication") sharedApplication] applicationState] != 0) {
+    int appState = [[NSClassFromString(@"UIApplication") sharedApplication] applicationState];
+    if (appState != 0 && self.backgroundRescanCount < kDead10ccMaxBackgroundRescans) {
+        self.backgroundRescanCount += 1;
+        int64_t delaySeconds = 2 * self.backgroundRescanCount;
         self.deboundeToken += 1;
         int curToken = self.deboundeToken;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if(self.deboundeToken != curToken) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delaySeconds * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (self.deboundeToken != curToken) {
                 return;
             }
-            [self _handleTaskCompletionAndTerminate:self];
+            if ([[NSClassFromString(@"UIApplication") sharedApplication] applicationState] == 0) {
+                return;
+            }
+            if ([self respondsToSelector:@selector(_handleTaskCompletionAndTerminate:)]) {
+                [self _handleTaskCompletionAndTerminate:self];
+            } else {
+                [self handleAppDidEnterBackgroundReal];
+            }
         });
     }
 }

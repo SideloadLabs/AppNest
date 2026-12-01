@@ -22,9 +22,16 @@
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <CFNetwork/CFNetwork.h>
 #import "../../fishhook/fishhook.h"
+#include <os/lock.h>
+#include <pthread.h>
+#if __has_include(<ptrauth.h>)
+#include <ptrauth.h>
+#endif
 #import "../../litehook/src/litehook.h"
 #import "LCMachOUtils.h"
+#import "LCSharedUtils.h"
 #include "mach_excServer.h"
+#import "Tweaks.h"
 #import "../utils.h"
 #import "CoreLocation+GuestHooks.h"
 #import "AVFoundation+GuestHooks.h"
@@ -52,9 +59,11 @@ bool hookedDlopen = false;
 bool tweakLoaderLoaded = false;
 bool appExecutableFileTypeOverwritten = false;
 const char* lcMainBundlePath = NULL;
+const char* lcGuestExecutablePath = NULL;
 
 void* (*orig_dlopen)(const char *path, int mode) = dlopen;
 void* (*orig_dlsym)(void * __handle, const char * __symbol) = dlsym;
+int (*orig_dladdr)(const void *addr, Dl_info *info) = dladdr;
 uint32_t (*orig_dyld_image_count)(void) = _dyld_image_count;
 const struct mach_header* (*orig_dyld_get_image_header)(uint32_t image_index) = _dyld_get_image_header;
 intptr_t (*orig_dyld_get_image_vmaddr_slide)(uint32_t image_index) = _dyld_get_image_vmaddr_slide;
@@ -419,7 +428,9 @@ void* hook_dlsym(void * __handle, const char * __symbol) {
             return (void*)orig_dyld_get_image_header(appMainImageIndex);
         }
         __handle = appExecutableHandle;
-    } else if (__handle != (void*)RTLD_SELF && __handle != (void*)RTLD_NEXT) {
+    }
+
+    if (__handle != (void*)RTLD_SELF && __handle != (void*)RTLD_NEXT) {
         void* ans = orig_dlsym(__handle, __symbol);
         if(!ans) {
             return 0;
@@ -599,7 +610,7 @@ void* getDSCAddr(void) {
     return (void*)infos->sharedCacheBaseAddress;
 }
 
-void* getCachedSymbol(NSString* symbolName, mach_header_u* header) {
+void* getCachedSymbol(NSString* symbolName, struct mach_header_64* header) {
     NSDictionary* symbolOffsetDict = [NSUserDefaults.lcSharedDefaults objectForKey:@"symbolOffsetCache"][symbolName];
     if(!symbolOffsetDict) {
         return NULL;
@@ -616,28 +627,41 @@ void* getCachedSymbol(NSString* symbolName, mach_header_u* header) {
     return (void*)header + [symbolOffsetDict[@"offset"] unsignedLongLongValue];
 }
 
-void saveCachedSymbol(NSString* symbolName, mach_header_u* header, uint64_t offset) {
+void saveCachedSymbol(NSString* symbolName, struct mach_header_64* header, uint64_t offset) {
+    if (!symbolName.length || !header || offset == 0) {
+        return;
+    }
+    const uint8_t *uuid = LCGetMachOUUID(header);
+    if (!uuid) {
+        return;
+    }
     NSMutableDictionary* allSymbolOffsetDict = [[NSUserDefaults.lcSharedDefaults objectForKey:@"symbolOffsetCache"] mutableCopy];
     if(!allSymbolOffsetDict) {
         allSymbolOffsetDict = [[NSMutableDictionary alloc] init];
     }
-
+    
     allSymbolOffsetDict[symbolName] = @{
-        @"uuid": [NSData dataWithBytes:LCGetMachOUUID(header) length:16],
+        @"uuid": [NSData dataWithBytes:uuid length:16],
         @"offset": @(offset),
     };
     [NSUserDefaults.lcSharedDefaults setObject:allSymbolOffsetDict forKey:@"symbolOffsetCache"];
 }
 
 bool hook_dyld_program_sdk_at_least(void* dyldApiInstancePtr, dyld_build_version_t version) {
-    // we are targeting ios, so we hard code 2
-    if(version.platform == 0xffffffff){
+    // spoof only iOS platform checks (2 = PLATFORM_IOS, 7 = PLATFORM_IOSSIMULATOR, 0xffffffff = versionSet)
+    if (version.platform == 0xffffffff) {
         return version.version <= guestAppSdkVersionSet;
-    } else if (version.platform != 1){
-        return version.version <= guestAppSdkVersion;
-    } else {
-        return false;
     }
+#if TARGET_OS_SIMULATOR
+    if (version.platform == 2 || version.platform == 7) {
+        return version.version <= guestAppSdkVersion;
+    }
+#else
+    if (version.platform == 2) {
+        return version.version <= guestAppSdkVersion;
+    }
+#endif
+    return orig_dyld_program_sdk_at_least ? orig_dyld_program_sdk_at_least(dyldApiInstancePtr, version) : false;
 }
 
 uint32_t hook_dyld_get_program_sdk_version(void* dyldApiInstancePtr) {
@@ -645,75 +669,92 @@ uint32_t hook_dyld_get_program_sdk_version(void* dyldApiInstancePtr) {
 }
 
 bool performHookDyldApi(const char* functionName, uint32_t adrpOffset, void** origFunction, void* hookFunction) {
-
-    uint32_t* baseAddr = dlsym(RTLD_DEFAULT, functionName);
-    assert(baseAddr != 0);
+    if (!functionName || !origFunction || !hookFunction) {
+        return false;
+    }
+    uint32_t* baseAddr = (uint32_t *)lcStripPtr(dlsym(RTLD_DEFAULT, functionName));
+    if (!baseAddr) {
+        return false;
+    }
     uint32_t* adrpInstPtr = baseAddr + adrpOffset;
 
     // find the following instruction pattern: 1 adrp + 2 ldr
     // adrp    x8, 0x1e6cf0000
     // ldr     x0, [x8, #0x30]  {dyld4::gAPIs}
     // ldr     x16, [x0]
-    
-    static long adrpExtraOffset = -1;
-    if(adrpExtraOffset == -1) {
-        // let't hope the function is not longer than 200 instructions
-        uint32_t* end = baseAddr + 200;
-        for(uint32_t* cur = adrpInstPtr;cur < end;++cur) {
-            if ((*cur & 0x9f000000) != 0x90000000) {
-                continue;
-            }
-            if ((*(cur+1) & 0xFFC00000) != 0xF9400000) {
-                continue;
-            }
-            if ((*(cur+2) & 0xFFC00000) != 0xF9400000) {
-                continue;
-            }
-            adrpExtraOffset = cur - adrpInstPtr;
-            break;
+    long adrpExtraOffset = -1;
+    uint32_t* end = baseAddr + 200;
+    for (uint32_t* cur = adrpInstPtr; cur < end; ++cur) {
+        if ((*cur & 0x9f000000) != 0x90000000) {
+            continue;
         }
-        assert(adrpExtraOffset != -1);
+        if ((*(cur + 1) & 0xFFC00000) != 0xF9400000) {
+            continue;
+        }
+        if ((*(cur + 2) & 0xFFC00000) != 0xF9400000) {
+            continue;
+        }
+        adrpExtraOffset = cur - adrpInstPtr;
+        break;
+    }
+    if (adrpExtraOffset == -1) {
+        return false;
     }
     
     adrpInstPtr += adrpExtraOffset;
 
     void* gdyldPtr = (void*)aarch64_emulate_adrp_ldr(*adrpInstPtr, *(adrpInstPtr + 1), (uint64_t)adrpInstPtr);
+    if (!gdyldPtr || !*(void**)gdyldPtr) {
+        return false;
+    }
+    void* gApisInstance = lcStripPtr(*(void**)gdyldPtr);
+    if (!gApisInstance || !*(void**)gApisInstance) {
+        return false;
+    }
+    void* vtablePtr = lcStripPtr(*(void**)gApisInstance);
     
-    assert(gdyldPtr != 0);
-    assert(*(void**)gdyldPtr != 0);
-    void* vtablePtr = **(void***)gdyldPtr;
-
     void* vtableFunctionPtr = 0;
     uint32_t* movInstPtr = adrpInstPtr + 6;
 
     if((*movInstPtr & 0x7F800000) == 0x52800000) {
         // arm64e, mov imm + add + ldr
         uint32_t imm16 = (*movInstPtr & 0x1FFFE0) >> 5;
-        vtableFunctionPtr = vtablePtr + imm16;
+        vtableFunctionPtr = (uint8_t *)vtablePtr + imm16;
     } else if ((*movInstPtr & 0xFFE00C00) == 0xF8400C00) {
         // arm64e, ldr immediate Pre-index 64bit
         uint32_t imm9 = (*movInstPtr & 0x1FF000) >> 12;
-        vtableFunctionPtr = vtablePtr + imm9;
+        vtableFunctionPtr = (uint8_t *)vtablePtr + imm9;
     } else {
         // arm64
         uint32_t* ldrInstPtr2 = adrpInstPtr + 3;
-        assert((*ldrInstPtr2 & 0xBFC00000) == 0xB9400000);
+        if ((*ldrInstPtr2 & 0xBFC00000) != 0xB9400000) {
+            return false;
+        }
         uint32_t size2 = (*ldrInstPtr2 & 0xC0000000) >> 30;
         uint32_t imm12_2 = (*ldrInstPtr2 & 0x3FFC00) >> 10;
-        vtableFunctionPtr = vtablePtr + (imm12_2 << size2);
+        vtableFunctionPtr = (uint8_t *)vtablePtr + (imm12_2 << size2);
     }
 
-
-    kern_return_t ret = builtin_vm_protect(mach_task_self(), (mach_vm_address_t)vtableFunctionPtr, sizeof(uintptr_t), false, PROT_READ | PROT_WRITE | VM_PROT_COPY);
-    if(ret != KERN_SUCCESS) {
-        assert(os_tpro_is_supported());
+    uintptr_t pageMask = vm_page_size - 1;
+    mach_vm_address_t pageStart = (mach_vm_address_t)((uintptr_t)vtableFunctionPtr & ~pageMask);
+    mach_vm_size_t protectSize = (mach_vm_size_t)(((((uintptr_t)vtableFunctionPtr + sizeof(uintptr_t) + pageMask) & ~pageMask)) - pageStart);
+    kern_return_t ret = builtin_vm_protect(mach_task_self(), pageStart, protectSize, false, PROT_READ | PROT_WRITE);
+    if (ret != KERN_SUCCESS) {
+        ret = builtin_vm_protect(mach_task_self(), pageStart, protectSize, false, PROT_READ | PROT_WRITE | VM_PROT_COPY);
+    }
+    bool usedTpro = false;
+    if (ret != KERN_SUCCESS) {
+        if (!os_tpro_is_supported()) {
+            return false;
+        }
         os_thread_self_restrict_tpro_to_rw();
+        usedTpro = true;
     }
     *origFunction = (void*)*(void**)vtableFunctionPtr;
     *(uint64_t*)vtableFunctionPtr = (uint64_t)hookFunction;
-    builtin_vm_protect(mach_task_self(), (mach_vm_address_t)vtableFunctionPtr, sizeof(uintptr_t), false, PROT_READ);
-    if(ret != KERN_SUCCESS) {
-        assert(os_tpro_is_supported());
+    if (!usedTpro) {
+        builtin_vm_protect(mach_task_self(), pageStart, protectSize, false, PROT_READ);
+    } else {
         os_thread_self_restrict_tpro_to_ro();
     }
     return true;
@@ -721,6 +762,9 @@ bool performHookDyldApi(const char* functionName, uint32_t adrpOffset, void** or
 
 bool initGuestSDKVersionInfo(void) {
     void* dyldBase = getDyldBase();
+    if (!dyldBase) {
+        return false;
+    }
     // it seems Apple is constantly changing findVersionSetEquivalent's signature so we directly search sVersionMap instead
     uint32_t* versionMapPtr = getCachedSymbol(@"__ZN5dyld3L11sVersionMapE", dyldBase);
     // check if the cached pointer is valid in case dyld is swapped by Dopamine. #1454
@@ -756,7 +800,9 @@ bool initGuestSDKVersionInfo(void) {
             break;
         }
     }
-    assert(size);
+    if (!size) {
+        return false;
+    }
 
     NSOperatingSystemVersion currentVersion = [[NSProcessInfo processInfo] operatingSystemVersion];
     uint32_t maxVersion = ((uint32_t)currentVersion.majorVersion << 16) | ((uint32_t)currentVersion.minorVersion << 8);
@@ -2232,13 +2278,33 @@ void *dlopen_nolock(const char *path, int mode) {
         }
     }
 
-    kern_return_t ret;
-    mach_vm_address_t vtablePageStart = (mach_vm_address_t)((uint64_t)lockPtr & ~(16384 - 1));
+    if (!lockPtr || !unlockPtr) {
+        tidToIgnore = prevTidToIgnore;
+        return hookedDlopen ? jitless_hook_dlopen(path, mode) : dlopen(path, mode);
+    }
+    if (!trylockPtr) {
+        shouldPatchTrylock = false;
+    }
 
-    ret = builtin_vm_protect(mach_task_self(), vtablePageStart, 16384, false, PROT_READ | PROT_WRITE | VM_PROT_COPY);
-    if(ret != KERN_SUCCESS) {
+    uintptr_t minPtr = (uintptr_t)lockPtr < (uintptr_t)unlockPtr ? (uintptr_t)lockPtr : (uintptr_t)unlockPtr;
+    uintptr_t maxPtr = (uintptr_t)lockPtr > (uintptr_t)unlockPtr ? (uintptr_t)lockPtr : (uintptr_t)unlockPtr;
+    if (shouldPatchTrylock) {
+        if ((uintptr_t)trylockPtr < minPtr) minPtr = (uintptr_t)trylockPtr;
+        if ((uintptr_t)trylockPtr > maxPtr) maxPtr = (uintptr_t)trylockPtr;
+    }
+    uintptr_t pageMask = vm_page_size - 1;
+    mach_vm_address_t vtablePageStart = (mach_vm_address_t)(minPtr & ~pageMask);
+    mach_vm_size_t vtableProtectSize = (mach_vm_size_t)((((maxPtr + sizeof(void *) + pageMask) & ~pageMask)) - vtablePageStart);
+
+    kern_return_t ret = builtin_vm_protect(mach_task_self(), vtablePageStart, vtableProtectSize, false, PROT_READ | PROT_WRITE);
+    if (ret != KERN_SUCCESS) {
+        ret = builtin_vm_protect(mach_task_self(), vtablePageStart, vtableProtectSize, false, PROT_READ | PROT_WRITE | VM_PROT_COPY);
+    }
+    bool usedTpro = false;
+    if (ret != KERN_SUCCESS) {
         assert(os_tpro_is_supported());
         os_thread_self_restrict_tpro_to_rw();
+        usedTpro = true;
     }
     void *origLockPtr = *lockPtr, *origUnlockPtr = *unlockPtr, *origTryLockPtr = 0;
     *lockPtr = hook_libdyld_os_unfair_recursive_lock_lock_with_options;
@@ -2248,10 +2314,10 @@ void *dlopen_nolock(const char *path, int mode) {
         *trylockPtr = hook_libdyld_os_unfair_recursive_lock_trylock;
     }
 
-    ret = builtin_vm_protect(mach_task_self(), vtablePageStart, 16384, false, PROT_READ);
-    if(ret != KERN_SUCCESS) {
-        assert(os_tpro_is_supported());
-        os_thread_self_restrict_tpro_to_rw();
+    if (!usedTpro) {
+        builtin_vm_protect(mach_task_self(), vtablePageStart, vtableProtectSize, false, PROT_READ);
+    } else {
+        os_thread_self_restrict_tpro_to_ro();
     }
     
     gIgnoreDyldRecursiveLockOnThisThread = YES;
@@ -2264,9 +2330,12 @@ void *dlopen_nolock(const char *path, int mode) {
     atomic_store_explicit(&tidToIgnore, 0, memory_order_release);
     gIgnoreDyldRecursiveLockOnThisThread = previousIgnore;
 
-    ret = builtin_vm_protect(mach_task_self(), vtablePageStart, 16384, false, PROT_READ | PROT_WRITE);
-    if(ret != KERN_SUCCESS) {
-        assert(os_tpro_is_supported());
+    if (!usedTpro) {
+        kern_return_t ret2 = builtin_vm_protect(mach_task_self(), vtablePageStart, vtableProtectSize, false, PROT_READ | PROT_WRITE);
+        if (ret2 != KERN_SUCCESS) {
+            builtin_vm_protect(mach_task_self(), vtablePageStart, vtableProtectSize, false, PROT_READ | PROT_WRITE | VM_PROT_COPY);
+        }
+    } else {
         os_thread_self_restrict_tpro_to_rw();
     }
     *lockPtr = origLockPtr;
@@ -2275,10 +2344,10 @@ void *dlopen_nolock(const char *path, int mode) {
         *trylockPtr = origTryLockPtr;
     }
 
-    ret = builtin_vm_protect(mach_task_self(), vtablePageStart, 16384, false, PROT_READ);
-    if(ret != KERN_SUCCESS) {
-        assert(os_tpro_is_supported());
-        os_thread_self_restrict_tpro_to_rw();
+    if (!usedTpro) {
+        builtin_vm_protect(mach_task_self(), vtablePageStart, vtableProtectSize, false, PROT_READ);
+    } else {
+        os_thread_self_restrict_tpro_to_ro();
     }
 #else
     litehook_rebind_symbol(libdyldHeader, os_unfair_recursive_lock_lock_with_options, hook_libdyld_os_unfair_recursive_lock_lock_with_options, nil);
@@ -2287,6 +2356,7 @@ void *dlopen_nolock(const char *path, int mode) {
     atomic_store_explicit(&tidToIgnore, mach_thread_self(), memory_order_release);
     if (hookedDlopen) {
         result = jitless_hook_dlopen(path, mode);
+    tidToIgnore = prevTidToIgnore;
     } else {
         result = dlopen(path, mode);
     }
@@ -2311,9 +2381,7 @@ void *exception_handler(void *unused) {
 
 void *jitless_hook_dlopen(const char *path, int mode) {
     searchDyldFunctions();
-    if (!excPort) {
-        ensureBreakpointExceptionHandler();
-    }
+    ensureBreakpointExceptionHandler();
 
     // save old thread states
     exception_mask_t mask = EXC_MASK_BREAKPOINT;
@@ -2322,7 +2390,7 @@ void *jitless_hook_dlopen(const char *path, int mode) {
     exception_behavior_t behavior = EXCEPTION_STATE | MACH_EXCEPTION_CODES;
     thread_state_flavor_t flavor = ARM_THREAD_STATE64;
     arm_debug_state64_t origDebugState;
-    mach_port_t thread = mach_thread_self();
+    mach_port_t thread = pthread_mach_thread_np(pthread_self());
     thread_get_state(thread, ARM_DEBUG_STATE64, (thread_state_t)&origDebugState, &(mach_msg_type_number_t){ARM_DEBUG_STATE64_COUNT});
     thread_swap_exception_ports(thread, mask, handler, behavior, flavor, &mask, &masksCnt, &handler, &behavior, &flavor);
     assert(masksCnt == 1);
@@ -2352,6 +2420,8 @@ void *jitless_hook_dlopen(const char *path, int mode) {
     return result;
 }
 
+static os_unfair_lock sJitlessMmapLock = OS_UNFAIR_LOCK_INIT;
+
 void* jitless_hook_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
     void *map = __mmap(addr, len, prot, flags, fd, offset);
     // only handle mapping __TEXT segment from fd outside of permitted path
@@ -2360,12 +2430,28 @@ void* jitless_hook_mmap(void *addr, size_t len, int prot, int flags, int fd, off
     // to get around `file system sandbox blocked mmap()` we temporarily move it to permitted path
     char filePath[PATH_MAX];
     if (fcntl(fd, F_GETPATH, filePath) != 0) return map;
-    char newTmpPath[PATH_MAX];
-    sprintf(newTmpPath, "%s/Documents/.fd%d.dylib", getenv("LP_HOME_PATH"), fd);
-    rename(filePath, newTmpPath);
-    map = __mmap(addr, len, prot, flags, fd, offset);
-    rename(newTmpPath, filePath);
+    NSString *lpHome = [LCSharedUtils cachedLpHomePath];
+    if (lpHome.length == 0) return map;
 
+    char newTmpPath[PATH_MAX];
+    snprintf(newTmpPath, sizeof(newTmpPath), "%s/Documents/.fd%d.%d.dylib", lpHome.fileSystemRepresentation, getpid(), fd);
+
+    os_unfair_lock_lock(&sJitlessMmapLock);
+    if (rename(filePath, newTmpPath) == 0) {
+        int savedErrno = 0;
+        map = __mmap(addr, len, prot, flags, fd, offset);
+        if (map == MAP_FAILED) {
+            savedErrno = errno;
+        }
+        if (rename(newTmpPath, filePath) != 0) {
+            NSLog(@"[DyldLVBypass] Failed to restore %s from %s: %s", filePath, newTmpPath, strerror(errno));
+        }
+        if (map == MAP_FAILED && savedErrno != 0) {
+            errno = savedErrno;
+        }
+    }
+    os_unfair_lock_unlock(&sJitlessMmapLock);
+    
     return map;
 }
 
@@ -2382,8 +2468,9 @@ void bypass_linkedit_checks(void (^block)(void)) {
     exception_handler_t validLinkeditHandler = excPort;
     exception_behavior_t validLinkeditBehavior = EXCEPTION_STATE | MACH_EXCEPTION_CODES;
     thread_state_flavor_t validLinkeditFlavor = ARM_THREAD_STATE64;
-    mach_port_t thread = mach_thread_self();
-    if(validLinkedit) {
+    mach_port_t thread = pthread_mach_thread_np(pthread_self());
+    BOOL installedBreakpoints = (validLinkedit != NULL || validLinkeditStructure != NULL);
+    if (installedBreakpoints) {
         ensureBreakpointExceptionHandler();
         validLinkeditHandler = excPort;
         thread_get_state(thread, ARM_DEBUG_STATE64, (thread_state_t)&origValidLinkeditDebugState, &(mach_msg_type_number_t){ARM_DEBUG_STATE64_COUNT});
@@ -2391,16 +2478,20 @@ void bypass_linkedit_checks(void (^block)(void)) {
         assert(validLinkeditMasksCnt == 1);
 
         arm_debug_state64_t hookDebugState = origValidLinkeditDebugState;
-        hookDebugState.__bvr[1] = (uint64_t)validLinkedit;
-        hookDebugState.__bcr[1] = 0x1e5;
-        hookDebugState.__bvr[2] = (uint64_t)validLinkeditStructure;
-        hookDebugState.__bcr[2] = 0x1e5;
+        if (validLinkedit) {
+            hookDebugState.__bvr[1] = (uint64_t)validLinkedit;
+            hookDebugState.__bcr[1] = 0x1e5;
+        }
+        if (validLinkeditStructure) {
+            hookDebugState.__bvr[2] = (uint64_t)validLinkeditStructure;
+            hookDebugState.__bcr[2] = 0x1e5;
+        }
         thread_set_state(thread, ARM_DEBUG_STATE64, (thread_state_t)&hookDebugState, ARM_DEBUG_STATE64_COUNT);
     }
 
     block();
     
-    if(validLinkedit) {
+    if (installedBreakpoints) {
         thread_set_state(thread, ARM_DEBUG_STATE64, (thread_state_t)&origValidLinkeditDebugState, ARM_DEBUG_STATE64_COUNT);
         thread_swap_exception_ports(thread, validLinkeditMask, validLinkeditHandler, validLinkeditBehavior, validLinkeditFlavor, &validLinkeditMask, &validLinkeditMasksCnt, &validLinkeditHandler, &validLinkeditBehavior, &validLinkeditFlavor);
     }
@@ -2409,28 +2500,31 @@ void bypass_linkedit_checks(void (^block)(void)) {
 void bypass_os_variant_has_internal_content(void (^block)(void)) {
 #if !TARGET_OS_SIMULATOR
     const char *libsystem_darwinPath = "/usr/lib/system/libsystem_darwin.dylib";
-    mach_header_u *libsystem_darwinHeader = LCGetLoadedImageHeader(0, libsystem_darwinPath);
-    NSString *internalRelTypeName = @"_internal_release_type";
-    uint32_t *internalRelTypePtr = getCachedSymbol(internalRelTypeName, libsystem_darwinHeader);
-    if (!internalRelTypePtr) {
-        internalRelTypePtr = litehook_find_dsc_symbol(libsystem_darwinPath, internalRelTypeName.UTF8String);
-        uint64_t offset = (uint64_t)((void*)internalRelTypePtr - (void*)libsystem_darwinHeader);
-        saveCachedSymbol(internalRelTypeName, libsystem_darwinHeader, offset);
+    struct mach_header_64 *libsystem_darwinHeader = LCGetLoadedImageHeader(0, libsystem_darwinPath);
+    uint32_t *internalRelTypePtr = NULL;
+    uint32_t orig = 0;
+    if (libsystem_darwinHeader) {
+        NSString *internalRelTypeName = @"_internal_release_type";
+        internalRelTypePtr = getCachedSymbol(internalRelTypeName, libsystem_darwinHeader);
+        if (!internalRelTypePtr) {
+            internalRelTypePtr = litehook_find_dsc_symbol(libsystem_darwinPath, internalRelTypeName.UTF8String);
+            if (internalRelTypePtr) {
+                uint64_t offset = (uint64_t)((uintptr_t)internalRelTypePtr - (uintptr_t)libsystem_darwinHeader);
+                saveCachedSymbol(internalRelTypeName, libsystem_darwinHeader, offset);
+            }
+        }
+        if (internalRelTypePtr) {
+            orig = *internalRelTypePtr;
+            *internalRelTypePtr = 3;
+        }
     }
-    
-    uint32_t orig = *internalRelTypePtr;
-    *internalRelTypePtr = 3;
 #endif
     
-    // Bypass iOS 16's +[SpringBoardUI load] crash
-    Class xctest = objc_allocateClassPair(NSObject.class, "XCTestConfiguration", 0);
-    if (xctest) objc_registerClassPair(xctest);
-    
     block();
-    
-    if (xctest) objc_disposeClassPair(xctest);
 #if !TARGET_OS_SIMULATOR
-    *internalRelTypePtr = orig;
+    if (internalRelTypePtr) {
+        *internalRelTypePtr = orig;
+    }
 #endif
 }
 
@@ -2444,12 +2538,15 @@ kern_return_t catch_mach_exception_raise_state( mach_port_t exception_port, exce
         *new_stateCnt = old_stateCnt;
         arm_thread_state64_set_pc_fptr(*new, jitless_hook_mmap);
         return KERN_SUCCESS;
-    } else if (pc == (uint64_t)machOChainedFixupsValidLinkedit || pc == (uint64_t)machOHeaderValidLinkeditStructure) {
+    } else if ((machOChainedFixupsValidLinkedit && pc == (uint64_t)machOChainedFixupsValidLinkedit) ||
+               (machOHeaderValidLinkeditStructure && pc == (uint64_t)machOHeaderValidLinkeditStructure)) {
         *new = *old;
         *new_stateCnt = old_stateCnt;
         static char emptyValidLinkeditBuffer[100] = "Create an issue on LiveContainer GitHub if you see this.";
         void (*ctor)(void* self, char* msg) = (void (*)(void*, char*))findDyldSymbolWithCache(@"__ZN6mach_o5ErrorC1EPKcz", &machoErrorCtor);
-        ctor((void *)old->__x[8], emptyValidLinkeditBuffer);
+        if (ctor) {
+            ctor((void *)old->__x[8], emptyValidLinkeditBuffer);
+        }
         // not sure if this offset will change again
         *(uint8_t *)(((void *)old->__x[8]) + 0xa0) = 0;
         arm_thread_state64_set_pc_presigned_fptr(*new, arm_thread_state64_get_lr_fptr(*old) ?: (void *)arm_thread_state64_get_lr(*old));

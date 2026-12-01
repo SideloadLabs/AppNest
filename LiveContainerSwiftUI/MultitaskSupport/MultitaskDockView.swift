@@ -11,13 +11,13 @@ import UIKit
 import Combine
 
 // MARK: - App Info Provider
-class AppInfoProvider {
+@MainActor
+final class AppInfoProvider {
     
     static let shared = AppInfoProvider()
     
     private var infoCacheByUUID = [String: LCAppInfo]()
     private var infoCacheByName = [String: LCAppInfo]()
-    private let cacheQueue = DispatchQueue(label: "com.livecontainer.appinfoprovider.cachequeue", attributes: .concurrent)
     
     private init() {}
     
@@ -32,7 +32,7 @@ class AppInfoProvider {
     }
     
     public func findAppInfo(byUUID dataUUID: String) -> LCAppInfo? {
-        if let cachedInfo = cacheQueue.sync(execute: { infoCacheByUUID[dataUUID] }) {
+        if let cachedInfo = infoCacheByUUID[dataUUID] {
             return cachedInfo
         }
         
@@ -49,8 +49,7 @@ class AppInfoProvider {
                let appInfoDict = NSDictionary(contentsOfFile: path),
                let bundlePath = appInfoDict["bundlePath"] as? String,
                let appInfo = LCAppInfo(bundlePath: bundlePath) {
-                
-                cacheQueue.async(flags: .barrier) { self.infoCacheByUUID[dataUUID] = appInfo }
+                infoCacheByUUID[dataUUID] = appInfo
                 return appInfo
             }
         }
@@ -58,7 +57,7 @@ class AppInfoProvider {
     }
 
     public func findAppInfo(byName appName: String) -> LCAppInfo? {
-        if let cachedInfo = cacheQueue.sync(execute: { infoCacheByName[appName] }) {
+        if let cachedInfo = infoCacheByName[appName] {
             return cachedInfo
         }
 
@@ -75,7 +74,7 @@ class AppInfoProvider {
             
             for appDir in appDirs where appDir.hasSuffix(".app") {
                 if let appInfo = LCAppInfo(bundlePath: "\(appsPath)/\(appDir)"), appInfo.displayName() == appName {
-                    cacheQueue.async(flags: .barrier) { self.infoCacheByName[appName] = appInfo }
+                    infoCacheByName[appName] = appInfo
                     return appInfo
                 }
             }
@@ -101,15 +100,13 @@ class AppInfoProvider {
     }
     
     public func clearCache() {
-        cacheQueue.async(flags: .barrier) {
-            self.infoCacheByUUID.removeAll()
-            self.infoCacheByName.removeAll()
-        }
+        infoCacheByUUID.removeAll()
+        infoCacheByName.removeAll()
     }
 }
 
 // MARK: - App Model for Dock
-@objc class DockAppModel: NSObject, ObservableObject, Identifiable {
+@MainActor @objc final class DockAppModel: NSObject, ObservableObject, Identifiable {
     let id = UUID()
     @objc let appName: String
     @objc let appUUID: String
@@ -122,6 +119,43 @@ class AppInfoProvider {
         self.appInfo = appInfo
         self.view = view
         super.init()
+    }
+}
+
+// MARK: - Host System Overlays
+// Host status bar / home indicator visibility, applied by the root SwiftUI view.
+@objc public class LCHostSystemOverlayState: NSObject, ObservableObject {
+    @objc public static let shared = LCHostSystemOverlayState()
+    @Published public private(set) var statusBarHidden = false
+    @Published public private(set) var homeIndicatorHidden = false
+
+    // Returns true if anything changed.
+    func update(statusBarHidden: Bool, homeIndicatorHidden: Bool) -> Bool {
+        guard statusBarHidden != self.statusBarHidden || homeIndicatorHidden != self.homeIndicatorHidden else { return false }
+        self.statusBarHidden = statusBarHidden
+        self.homeIndicatorHidden = homeIndicatorHidden
+        return true
+    }
+}
+
+// LCFullscreenStatusBarMode values
+enum LCFullscreenStatusBarMode: Int {
+    case followApp = 0
+    case alwaysHide = 1
+    case alwaysShow = 2
+}
+
+struct LCHostSystemOverlayModifier: ViewModifier {
+    @ObservedObject var state = LCHostSystemOverlayState.shared
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .statusBarHidden(state.statusBarHidden)
+                .persistentSystemOverlays(state.homeIndicatorHidden ? .hidden : .automatic)
+        } else {
+            content.statusBarHidden(state.statusBarHidden)
+        }
     }
 }
 
@@ -147,6 +181,7 @@ class AppInfoProvider {
 
     @objc public var windowHostingView = VirtualWindowsHostView()
     internal var hostingController: UIHostingController<AnyView>?
+    private var systemOverlayTimer: Timer?
 
     public struct Constants {
         // MARK: - Layout & Sizing
@@ -309,24 +344,88 @@ class AppInfoProvider {
             name: UIDevice.orientationDidChangeNotification,
             object: nil
         )
-    }
-    
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-        NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        // Client settings have no reliable change callback across iOS versions, so poll.
+        systemOverlayTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            self?.updateHostSystemOverlays()
+        }
     }
 
-    @objc private func deviceOrientationDidChange() {
-        DispatchQueue.main.async {
-            if self.isVisible {
-                self.updateDockFrame()
+    // Hide host status bar / home indicator when the frontmost window is in full screen.
+    @objc public func updateHostSystemOverlays() {
+        var hideStatusBar = false
+        var hideHomeIndicator = false
+        if isDockEnabled(), isCollapsed,
+           let frontView = windowHostingView.subviews.last, !frontView.isHidden, frontView.alpha > 0.1,
+           let vc = frontView._viewDelegate() as? DecoratedAppSceneViewController, vc.isMaximized {
+            let mode = LCFullscreenStatusBarMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCFullscreenStatusBarMode")) ?? .followApp
+            switch mode {
+            case .followApp:
+                hideStatusBar = vc.appSceneVC.clientPrefersStatusBarHidden()
+                hideHomeIndicator = vc.appSceneVC.clientPrefersHomeIndicatorAutoHidden()
+            case .alwaysHide:
+                hideStatusBar = true
+                hideHomeIndicator = true
+            case .alwaysShow:
+                break
+            }
+        }
+        guard LCHostSystemOverlayState.shared.update(statusBarHidden: hideStatusBar, homeIndicatorHidden: hideHomeIndicator) else { return }
+        // Host safe area may change with the status bar; refresh maximized windows after it settles.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Constants.standardAnimationDuration) {
+            self.apps.forEach { app in
+                if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController, vc.isMaximized {
+                    vc.updateVerticalConstraints()
+                }
+        registerGuestTouchObserver()
             }
         }
     }
+
+    deinit {
+        systemOverlayTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+        NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterRemoveObserver(center, Unmanaged.passUnretained(self).toOpaque(), nil, nil)
+    }
+
+    private func registerGuestTouchObserver() {
+        guard !isObservingGuestTouches else { return }
+        isObservingGuestTouches = true
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterAddObserver(
+            center,
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    MultitaskDockManager.shared.noteGuestTouchActivity()
+                }
+            },
+            Self.guestTouchNotificationName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    @objc nonisolated private func deviceOrientationDidChange() {
+        Task { @MainActor [weak self] in
+            guard let self, self.isVisible else { return }
+            self.updateDockFrame()
+        }
+    }
     
-    @objc private func userDefaultsDidChange() {
-        DispatchQueue.main.async {
+    @objc nonisolated private func userDefaultsDidChange() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             self.settingsChanged.toggle()
+            if !self.isAutoHideEnabled || self.isHideCollapsedDockEnabled {
+                self.cancelAutoHideTimer()
+                if self.isAutoHidden {
+                    self.isAutoHidden = false
+                }
+            } else if self.isVisible && self.isCollapsed && self.isDockHidden && !self.isAutoHidden {
+                self.scheduleAutoHideIfNeeded()
+            }
             if self.isVisible {
                 self.updateDockFrame()
             }
@@ -334,38 +433,43 @@ class AppInfoProvider {
     }
     
     private func setupDockView() {
-        DispatchQueue.main.async {
-            let dockView = AnyView(MultitaskDockSwiftView()
-                .environmentObject(self))
-            
-            self.hostingController = UIHostingController(rootView: dockView)
-            self.hostingController?.view.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin, .flexibleBottomMargin]
-            self.hostingController?.view.backgroundColor = .clear
-        }
+        let dockView = AnyView(MultitaskDockSwiftView()
+            .environmentObject(self))
+        
+        let controller = UIHostingController(rootView: dockView)
+        controller.view.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin, .flexibleBottomMargin]
+        controller.view.backgroundColor = .clear
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDockPan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        controller.view.addGestureRecognizer(pan)
+        self.dockPanGesture = pan
+        self.hostingController = controller
     }
 
     private func updateDockFrame(animated: Bool = true) {
-        guard let hostingController = hostingController else { return }
-
-        let screenBounds = keyWindow!.bounds
+        guard let hostingController = hostingController,
+              let screenBounds = keyWindow?.bounds else { return }
         let currentDockWidth = self.dockWidth
         
         let dockHeight = calculateTargetDockHeight(forWidth: currentDockWidth)
 
         let currentFrame = hostingController.view.frame
         let isOnRightSide = (currentFrame.midX > screenBounds.width / 2) || (currentFrame.isEmpty)
-        let targetX = calculateTargetX(isDockHidden: self.isDockHidden, 
-                                    isOnRightSide: isOnRightSide, 
-                                    dockWidth: currentDockWidth, 
+        let targetX = calculateTargetX(isDockHidden: self.isDockHidden,
+                                    isOnRightSide: isOnRightSide,
+                                    dockWidth: currentDockWidth,
                                     screenWidth: screenBounds.width)
 
-        let targetY = calculateTargetY(for: currentFrame, 
-                                    dockHeight: dockHeight, 
+        let targetY = calculateTargetY(for: currentFrame,
+                                    dockHeight: dockHeight,
                                     screenHeight: screenBounds.height)
         
         let newFrame = CGRect(x: targetX, y: targetY, width: currentDockWidth, height: dockHeight)
         
         applyNewFrame(newFrame, for: hostingController, animated: animated)
+        syncInteractionAndWakeOverlays(animated: animated)
     }
 
     // MARK: - Frame Calculation Helpers
@@ -386,7 +490,7 @@ class AppInfoProvider {
         var ans : CGFloat
         if isOnRightSide {
             ans = screenWidth - dockWidth
-            if self.hostingController?.view.window?.windowScene?.interfaceOrientation == UIInterfaceOrientation.landscapeLeft {
+            if self.hostingController?.view.window?.windowScene?.lcInterfaceOrientation == UIInterfaceOrientation.landscapeLeft {
                 ans -= safeInsets.right
             }
             
@@ -395,7 +499,7 @@ class AppInfoProvider {
             }
         } else {
             ans = 0
-            if self.hostingController?.view.window?.windowScene?.interfaceOrientation == UIInterfaceOrientation.landscapeRight {
+            if self.hostingController?.view.window?.windowScene?.lcInterfaceOrientation == UIInterfaceOrientation.landscapeRight {
                 ans += safeInsets.left
             }
             if isDockHidden {
@@ -427,7 +531,7 @@ class AppInfoProvider {
                 delay: 0,
                 usingSpringWithDamping: Constants.standardSpringDamping,
                 initialSpringVelocity: Constants.standardSpringVelocity,
-                options: .curveEaseOut
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
             ) {
                 hostingController.view.frame = newFrame
             }
@@ -444,14 +548,12 @@ class AppInfoProvider {
     @objc public func removeRunningApp(_ appUUID: String) {
         guard isDockEnabled() else { return }
         
-        DispatchQueue.main.async {
-            self.apps.removeAll { $0.appUUID == appUUID }
-            
-            if self.apps.isEmpty {
-                self.hideDock()
-            } else if self.isVisible {
-                self.updateDockFrame()
-            }
+        self.apps.removeAll { $0.appUUID == appUUID }
+        
+        if self.apps.isEmpty {
+            self.hideDock()
+        } else if self.isVisible {
+            self.updateDockFrame()
         }
     }
     
@@ -461,70 +563,129 @@ class AppInfoProvider {
         
         guard let keyWindow = self.keyWindow else { return }
         
-        DispatchQueue.main.async {
-            self.isVisible = true
-            
-            let screenBounds = keyWindow.bounds
-            let currentDockWidth = self.dockWidth
-            let initialHeight = Constants.initialDockShowHeight
-            
-            // If not already in view hierarchy, add it
-            if hostingController.view.superview == nil {
-                keyWindow.addSubview(hostingController.view)
-                hostingController.view.frame = CGRect(
-                    x: screenBounds.width - currentDockWidth,
-                    y: (screenBounds.height - initialHeight) / 2,
-                    width: currentDockWidth,
-                    height: initialHeight
-                )
-            }
-            
-            self.updateDockFrame(animated: false) 
-            
-            self.setupEdgeGestureRecognizers()
-            
-            hostingController.view.alpha = 0
-            let initialScale = Constants.initialScale
-            hostingController.view.transform = CGAffineTransform(scaleX: initialScale, y: initialScale)
-            
-            UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
-                delay: 0,
-                usingSpringWithDamping: Constants.showHideSpringDamping,
-                initialSpringVelocity: Constants.showHideSpringVelocity,
-                options: .curveEaseOut
-            ) {
-                hostingController.view.alpha = 1
-                hostingController.view.transform = .identity
-            }
+        self.isVisible = true
+        self.isAutoHidden = false
+        
+        let screenBounds = keyWindow.bounds
+        let currentDockWidth = self.dockWidth
+        let initialHeight = Constants.initialDockShowHeight
+        
+        // If not already in view hierarchy, add it
+        if hostingController.view.superview == nil {
+            keyWindow.addSubview(hostingController.view)
+            hostingController.view.frame = CGRect(
+                x: screenBounds.width - currentDockWidth,
+                y: (screenBounds.height - initialHeight) / 2,
+                width: currentDockWidth,
+                height: initialHeight
+            )
         }
+        
+        self.updateDockFrame(animated: false) 
+        
+        self.setupEdgeGestureRecognizers()
+        
+        hostingController.view.alpha = 0
+        let initialScale = Constants.initialScale
+        hostingController.view.transform = CGAffineTransform(scaleX: initialScale, y: initialScale)
+        
+        UIView.animate(
+            withDuration: Constants.standardAnimationDuration,
+            delay: 0,
+            usingSpringWithDamping: Constants.showHideSpringDamping,
+            initialSpringVelocity: Constants.showHideSpringVelocity,
+            options: .curveEaseOut
+        ) {
+            hostingController.view.alpha = 1
+            hostingController.view.transform = .identity
+        }
+        self.scheduleAutoHideIfNeeded()
     }
     
     @objc public func hideDock() {
         guard isVisible, let hostingController = hostingController else { return }
+        self.cancelAutoHideTimer()
+        self.isAutoHidden = false
+        self.isDockHidden = false
+        self.removeTrackedEdgeGestures()
         
-        DispatchQueue.main.async {
-            UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
-                delay: 0,
-                usingSpringWithDamping: Constants.showHideSpringDamping,
-                initialSpringVelocity: Constants.showHideSpringVelocity,
-                options: .curveEaseOut
-            ) {
-                hostingController.view.alpha = 0
-                let finalScale = Constants.initialScale
-                hostingController.view.transform = CGAffineTransform(scaleX: finalScale, y: finalScale)
-                // Move off-screen to hide, but keep in view hierarchy
-                let screenBounds = self.keyWindow!.bounds
-                let currentDockWidth = self.dockWidth
-                let targetX = self.calculateTargetX(isDockHidden: true, isOnRightSide: hostingController.view.frame.midX > screenBounds.width / 2, dockWidth: currentDockWidth, screenWidth: screenBounds.width)
-                let targetY = hostingController.view.frame.origin.y // Keep current Y
-                hostingController.view.frame.origin = CGPoint(x: targetX, y: targetY)
-            } completion: { _ in
-                self.isVisible = false
-                hostingController.view.transform = .identity
+        UIView.animate(
+            withDuration: Constants.standardAnimationDuration,
+            delay: 0,
+            usingSpringWithDamping: Constants.showHideSpringDamping,
+            initialSpringVelocity: Constants.showHideSpringVelocity,
+            options: .curveEaseOut
+        ) {
+            hostingController.view.alpha = 0
+            let finalScale = Constants.initialScale
+            hostingController.view.transform = CGAffineTransform(scaleX: finalScale, y: finalScale)
+            // Move off-screen to hide, but keep in view hierarchy
+            let screenBounds = self.keyWindow?.bounds ?? .zero
+            let currentDockWidth = self.dockWidth
+            let targetX = self.calculateTargetX(isDockHidden: true, isOnRightSide: hostingController.view.frame.midX > screenBounds.width / 2, dockWidth: currentDockWidth, screenWidth: screenBounds.width)
+            let targetY = hostingController.view.frame.origin.y // Keep current Y
+            hostingController.view.frame.origin = CGPoint(x: targetX, y: targetY)
+        } completion: { _ in
+            self.isVisible = false
+            hostingController.view.transform = .identity
+        }
+    }
+
+    private func cancelAutoHideTimer() {
+        autoHideGeneration &+= 1
+        autoHideWorkItem?.cancel()
+        autoHideWorkItem = nil
+    }
+
+    func scheduleAutoHideIfNeeded() {
+        cancelAutoHideTimer()
+        guard isVisible, isCollapsed, isDockHidden, isAutoHideEnabled, !isHideCollapsedDockEnabled, !isUserInteracting, !isAutoHidden else {
+            return
+        }
+        let generation = autoHideGeneration
+        let delay = autoHideDelaySeconds
+        let workItem = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoHideGeneration == generation else { return }
+                self.autoHideWorkItem = nil
+                guard self.isVisible, self.isCollapsed, self.isDockHidden, self.isAutoHideEnabled, !self.isHideCollapsedDockEnabled, !self.isUserInteracting else {
+                    return
+                }
+                self.isAutoHidden = true
+                self.syncInteractionAndWakeOverlays()
             }
         }
+        autoHideWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    @objc public func noteHostTouchActivity() {
+        if dockPanGesture?.state != .began && dockPanGesture?.state != .changed {
+            isUserInteracting = false
+        }
+        guard isVisible, isCollapsed, isDockHidden, isAutoHideEnabled, !isHideCollapsedDockEnabled else {
+            return
+        }
+        let now = CACurrentMediaTime()
+        if !isAutoHidden && (now - lastActivityResetTime) < 0.25 {
+            return
+        }
+        noteUserActivity(wakeDock: true)
+    }
+
+    @objc public func noteGuestTouchActivity() {
+        guard isVisible else { return }
+        noteHostTouchActivity()
+    }
+
+    func noteUserActivity(wakeDock: Bool = true) {
+        guard isVisible else { return }
+        if wakeDock && isAutoHidden {
+            isAutoHidden = false
+            syncInteractionAndWakeOverlays()
+        }
+        lastActivityResetTime = CACurrentMediaTime()
+        scheduleAutoHideIfNeeded()
     }
 
     @objc public func animateFrame(to finalFrame: CGRect) {
@@ -708,34 +869,37 @@ class AppInfoProvider {
         let appName = appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
         
-        DispatchQueue.main.async {
-            self.apps.append(appModel)
-            
-            if self.apps.count == 1 {
-                self.showDock()
-            } else if self.isVisible {
-                self.updateDockFrame()
-            }
+        self.apps.append(appModel)
+        
+        if self.apps.count == 1 {
+            self.showDock()
+        } else if self.isVisible {
+            self.updateDockFrame()
         }
     }
     
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
-        DispatchQueue.main.async {
-            self.apps.forEach { app in
-                if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
-                   vc != except {
-                    app.view?.layer.removeAllAnimations()
-                    vc.minimizeWindow()
-                }
+        self.noteUserActivity(wakeDock: true)
+        self.apps.forEach { app in
+            if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
+               vc != except {
+                app.view?.layer.removeAllAnimations()
+                vc.minimizeWindow()
             }
         }
     }
     
     @objc public func toggleDockCollapse() {
-        DispatchQueue.main.async {
-            self.isCollapsed.toggle()
-            self.updateDockFrame()
-            self.notifyDockCollapseChanged()
+        self.isCollapsed.toggle()
+        if !self.isCollapsed {
+            self.cancelAutoHideTimer()
+            self.isAutoHidden = false
+        }
+        self.updateDockFrame()
+        self.notifyDockCollapseChanged()
+        self.syncInteractionAndWakeOverlays()
+        if self.isCollapsed && self.isDockHidden {
+            self.scheduleAutoHideIfNeeded()
         }
     }
     
@@ -747,54 +911,168 @@ class AppInfoProvider {
                 vc.updateVerticalConstraints()
             }
         }
+        updateHostSystemOverlays()
     }
-    
+
     // Toggle dock hide/show state
     @objc public func toggleDockVisibility() {
-        DispatchQueue.main.async {
-            self.isDockHidden.toggle()
+        self.isDockHidden.toggle()
+        if self.isDockHidden {
+            self.isAutoHidden = false
             self.updateDockFrame()
+            self.syncInteractionAndWakeOverlays()
+            self.scheduleAutoHideIfNeeded()
+        } else {
+            self.cancelAutoHideTimer()
+            self.isAutoHidden = false
+            self.updateDockFrame()
+            self.syncInteractionAndWakeOverlays()
         }
     }
     
     @objc public func showDockFromHidden() {
-        DispatchQueue.main.async {
-            self.isDockHidden = false
-            self.updateDockFrame()
-            self.setupEdgeGestureRecognizers()
-        }
+        self.cancelAutoHideTimer()
+        self.isDockHidden = false
+        self.isAutoHidden = false
+        self.updateDockFrame()
+        self.syncInteractionAndWakeOverlays()
     }
     
     @objc public func hideDockToSide() {
-        DispatchQueue.main.async {
-            self.isDockHidden = true
-            self.updateDockFrame()
-            self.setupEdgeGestureRecognizers()
+        self.cancelAutoHideTimer()
+        self.isAutoHidden = false
+        self.isDockHidden = true
+        self.updateDockFrame()
+        self.syncInteractionAndWakeOverlays()
+        self.scheduleAutoHideIfNeeded()
+    }
+
+    private func removeTrackedEdgeGestures() {
+        if let left = leftEdgeGesture {
+            left.view?.removeGestureRecognizer(left)
+            leftEdgeGesture = nil
         }
+        if let right = rightEdgeGesture {
+            right.view?.removeGestureRecognizer(right)
+            rightEdgeGesture = nil
+        }
+        edgeWakeView?.removeFromSuperview()
+        edgeWakeView = nil
+        edgeWakeTapGesture = nil
     }
     
-    // Add edge gesture recognition areas when dock is hidden
+    // Add edge gesture recognition areas & a host-owned edge wake strip only when the dock is completely invisible
     private func setupEdgeGestureRecognizers() {
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let keyWindow = windowScene.windows.first else { return }
+        removeTrackedEdgeGestures()
+        guard let keyWindow = self.keyWindow else { return }
         
-        keyWindow.gestureRecognizers?.removeAll { gesture in
-            return gesture is UITapGestureRecognizer || gesture is UIScreenEdgePanGestureRecognizer
+        if isVisible && isCompletelyInvisible {
+            let dockFrame = hostingController?.view.frame ?? .zero
+            let isOnRightSide = (dockFrame.midX > keyWindow.bounds.width / 2) || dockFrame.isEmpty
+
+            if dockFrame.isEmpty || !isOnRightSide {
+                let leftEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
+                leftEdgeGesture.edges = .left
+                leftEdgeGesture.cancelsTouchesInView = false
+                keyWindow.addGestureRecognizer(leftEdgeGesture)
+                self.leftEdgeGesture = leftEdgeGesture
+            }
+
+            if dockFrame.isEmpty || isOnRightSide {
+                let rightEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
+                rightEdgeGesture.edges = .right
+                rightEdgeGesture.cancelsTouchesInView = false
+                keyWindow.addGestureRecognizer(rightEdgeGesture)
+                self.rightEdgeGesture = rightEdgeGesture
+            }
+
+            updateEdgeWakeView(forDockFrame: dockFrame)
         }
-        
-        if isDockHidden {
-            let leftEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
-            leftEdgeGesture.edges = .left
-            keyWindow.addGestureRecognizer(leftEdgeGesture)
-            
-            let rightEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
-            rightEdgeGesture.edges = .right
-            keyWindow.addGestureRecognizer(rightEdgeGesture)
+    }
+
+    /// Maintains a thin, visually imperceptible host-owned view (`alpha = 0.015 > 0.01`) above
+    /// `windowHostingView` along the dock's screen edge when completely invisible (`opacity == 0`)
+    /// so BackBoardD routes edge taps and inward swipes to LiveContainer even over fullscreen guest apps.
+    private func updateEdgeWakeView(forDockFrame dockFrame: CGRect) {
+        guard isVisible, isCompletelyInvisible, let keyWindow = self.keyWindow else {
+            edgeWakeView?.removeFromSuperview()
+            edgeWakeView = nil
+            edgeWakeTapGesture = nil
+            return
         }
+
+        let wakeView: UIView
+        if let existing = edgeWakeView {
+            wakeView = existing
+            if wakeView.superview !== keyWindow {
+                keyWindow.addSubview(wakeView)
+            }
+        } else {
+            let created = UIView()
+            created.backgroundColor = UIColor(white: 0.5, alpha: 0.015)
+            created.isUserInteractionEnabled = true
+
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleEdgeWakePan(_:)))
+            created.addGestureRecognizer(pan)
+
+            keyWindow.addSubview(created)
+            edgeWakeView = created
+            wakeView = created
+        }
+
+        let shouldAllowTapWake = isHideCollapsedDockEnabled && isCollapsed && isDockHidden
+        if shouldAllowTapWake {
+            if edgeWakeTapGesture == nil {
+                let tap = UITapGestureRecognizer(target: self, action: #selector(handleEdgeWakeTap(_:)))
+                wakeView.addGestureRecognizer(tap)
+                edgeWakeTapGesture = tap
+            }
+        } else if let tap = edgeWakeTapGesture {
+            wakeView.removeGestureRecognizer(tap)
+            edgeWakeTapGesture = nil
+        }
+
+        let screenBounds = keyWindow.bounds
+        let isOnRightSide = (dockFrame.midX > screenBounds.width / 2) || dockFrame.isEmpty
+        let stripWidth: CGFloat = isHideCollapsedDockEnabled ? 20.0 : 14.0
+        let safeTop = safeAreaInsets.top + 8.0
+        let safeBottom = safeAreaInsets.bottom + 8.0
+        let maxHeight = max(140.0, screenBounds.height - safeTop - safeBottom)
+        let stripHeight = min(max(160.0, dockFrame.height + 80.0), maxHeight)
+        let centerY = dockFrame.height > 0 ? dockFrame.midY : screenBounds.midY
+        let clampedY = max(safeTop, min(screenBounds.height - safeBottom - stripHeight, centerY - stripHeight / 2.0))
+        let stripX = isOnRightSide ? (screenBounds.width - stripWidth) : 0.0
+
+        wakeView.frame = CGRect(x: stripX, y: clampedY, width: stripWidth, height: stripHeight)
+        keyWindow.bringSubviewToFront(wakeView)
+    }
+
+    @objc private func handleEdgeWakeTap(_ gesture: UITapGestureRecognizer) {
+        guard isCompletelyInvisible else { return }
+        wakeDockFromEdgeInteraction()
+    }
+
+    @objc private func handleEdgeWakePan(_ gesture: UIPanGestureRecognizer) {
+        guard isCompletelyInvisible, gesture.state == .began || gesture.state == .changed else { return }
+        guard let view = gesture.view, let windowBounds = keyWindow?.bounds else { return }
+        let translation = gesture.translation(in: view)
+        let isOnRightSide = view.frame.midX > windowBounds.width / 2
+        let pulledInward = (isOnRightSide && translation.x < -12.0) || (!isOnRightSide && translation.x > 12.0)
+        if pulledInward {
+            gesture.isEnabled = false
+            gesture.isEnabled = true
+            wakeDockFromEdgeInteraction()
+        }
+    }
+
+    private func wakeDockFromEdgeInteraction() {
+        let feedback = UIImpactFeedbackGenerator(style: .light)
+        feedback.impactOccurred()
+        showDockFromHidden()
     }
     
     @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard isDockHidden, gesture.state == .began || gesture.state == .changed else {
+        guard isCompletelyInvisible, gesture.state == .began || gesture.state == .changed else {
             return
         }
         
@@ -802,7 +1080,7 @@ class AppInfoProvider {
         let swipeDistance = abs(translation.x)
         
         if swipeDistance > Constants.edgeSwipeThreshold {
-            showDockFromHidden()
+            wakeDockFromEdgeInteraction()
         }
     }
     
@@ -854,7 +1132,7 @@ public struct MultitaskDockSwiftView: View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             dockBaseContent(in: geometry)
-                .glassEffect(.regular, in: .rect(cornerRadius: 15))
+                .lcGlassEffect(in: RoundedRectangle(cornerRadius: 15))
         } else {
             dockBaseContent(in: geometry)
                 .background(dockBackgroundView)
@@ -887,11 +1165,19 @@ public struct MultitaskDockSwiftView: View {
 
     @ViewBuilder
     private var dockMainContent: some View {
-        VStack(spacing: 8) {
-            if dockManager.isCollapsed {
-                CollapsedDockView(isHidden: dockManager.isDockHidden)
-                    .onTapGesture {
-                        dockManager.toggleDockCollapse()
+            let containerRadius = (dockManager.adaptiveIconSize * 0.2667) + dynamicPadding
+            LCGlassContainer(spacing: 8) {
+                if dockManager.isCollapsed {
+                    CollapsedDockView(isHidden: dockManager.isDockHidden)
+                        .lcGlassEffectID("multitaskDockSurface", in: dockGlassNamespace)
+                        .onTapGesture {
+                            if dockManager.isAutoHidden {
+                                dockManager.noteUserActivity(wakeDock: true)
+                            } else if dockManager.isDockHidden {
+                                dockManager.showDockFromHidden()
+                            } else {
+                                dockManager.toggleDockCollapse()
+                            }
                     }
             } else {
                 expandedDockContent
@@ -1251,24 +1537,17 @@ struct AppIconView: View {
             return
         }
         
-        DispatchQueue.global(qos: .userInitiated).async {
-            var finalIcon: UIImage?
-            
-            if let appInfo = self.app.appInfo {
-                finalIcon = appInfo.iconIsDarkIcon(darkModeIcon)
-            } else {
-                if let foundAppInfo = AppInfoProvider.shared.findAppInfo(appName: self.app.appName, dataUUID: self.app.appUUID) {
-                    finalIcon = foundAppInfo.iconIsDarkIcon(darkModeIcon)
-                }
-            }
-            
-            DispatchQueue.main.async {
-                self.isLoading = false
-                if let icon = finalIcon {
-                    self.appIcon = icon
-                    IconCacheManager.shared.setIcon(icon, for: cacheKey)
-                }
-            }
+        var finalIcon: UIImage?
+        if let appInfo = self.app.appInfo {
+            finalIcon = appInfo.iconIsDarkIcon(darkModeIcon)
+        } else if let foundAppInfo = AppInfoProvider.shared.findAppInfo(appName: self.app.appName, dataUUID: self.app.appUUID) {
+            finalIcon = foundAppInfo.iconIsDarkIcon(darkModeIcon)
+        }
+        
+        self.isLoading = false
+        if let icon = finalIcon {
+            self.appIcon = icon
+            IconCacheManager.shared.setIcon(icon, for: cacheKey)
         }
     }
 }
@@ -1298,7 +1577,8 @@ struct LoadingIconView: View {
                 .fill(Color.gray.opacity(0.3))
             
             ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                .progressViewStyle(.circular)
+                .tint(.white)
                 .scaleEffect(1.2)
         }
     }

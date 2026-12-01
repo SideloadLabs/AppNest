@@ -9,10 +9,12 @@ import Intents
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")
         
         NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-            // Fix launching app if user opens JIT waiting dialog and kills the app. Won't trigger normally.
-            if DataManager.shared.model.isJITModalOpen && !UserDefaults.standard.bool(forKey: "LCKeepSelectedWhenQuit"){
-                UserDefaults.standard.removeObject(forKey: "selected")
-                UserDefaults.standard.removeObject(forKey: "selectedContainer")
+            MainActor.assumeIsolated {
+                // Fix launching app if user opens JIT waiting dialog and kills the app. Won't trigger normally.
+                if DataManager.shared.model.isJITModalOpen && !UserDefaults.standard.bool(forKey: "LCKeepSelectedWhenQuit") {
+                    UserDefaults.standard.removeObject(forKey: "selected")
+                    UserDefaults.standard.removeObject(forKey: "selectedContainer")
+                }
             }
         }
         
@@ -30,8 +32,18 @@ import Intents
             LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
             LCUtils.appGroupUserDefault.setValue(UIDevice.current.buildVersion, forKey: "LCLastIOSBuildVersion")
         }
+
+        // Reconnect persistent background URLSession downloads on launch.
+        Task { @MainActor in
+            _ = LCDownloadManager.shared
+            AltStoreSourcesViewModel.shared.loadSourcesIfNeeded()
+        }
         
         return true
+    }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        LCDownloadManager.shared.handleEventsForBackgroundSession(identifier: identifier, completionHandler: completionHandler)
     }
     
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
@@ -49,6 +61,7 @@ import Intents
     }
 }
 
+@MainActor
 class SceneDelegate: NSObject, UIWindowSceneDelegate, ObservableObject { // Make SceneDelegate conform ObservableObject
     var window: UIWindow?
 
@@ -60,6 +73,26 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate, ObservableObject { // Make
 
 
 @objc extension UIApplication {
+    private var lcActiveKeyWindow: UIWindow? {
+        let windowScenes = connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .sorted { lhs, rhs in
+                lhs.activationState == .foregroundActive && rhs.activationState != .foregroundActive
+            }
+        
+        for scene in windowScenes {
+            if let keyWindow = scene.keyWindow {
+                return keyWindow
+            }
+            if let keyWindow = scene.windows.first(where: { $0.isKeyWindow }) {
+                return keyWindow
+            }
+            if let firstWindow = scene.windows.first {
+                return firstWindow
+            }
+        }
+        return nil
+    }
     private var lcActiveKeyWindow: UIWindow? {
         let windowScenes = connectedScenes
             .compactMap { $0 as? UIWindowScene }
