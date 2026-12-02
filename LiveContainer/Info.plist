@@ -31,10 +31,6 @@
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
 		<dict>
-			<key>CFBundleIconFiles</key>
-			<array>
-				<string>AppIconGrey60x60</string>
-			</array>
 			<key>CFBundleIconName</key>
 			<string>AppIcon</string>
 		</dict>
@@ -43,11 +39,6 @@
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
 		<dict>
-			<key>CFBundleIconFiles</key>
-			<array>
-				<string>AppIconGrey60x60</string>
-				<string>AppIconGrey76x76</string>
-			</array>
 			<key>CFBundleIconName</key>
 			<string>AppIcon</string>
 		</dict>

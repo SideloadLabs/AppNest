@@ -71,6 +71,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         Task {
             await Self.initMiscellaneous()
         }
+        LCPath.reconcileBackupPolicy()
     }
     private static func initMiscellaneous() async {
         let fm = FileManager()

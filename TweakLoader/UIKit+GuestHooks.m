@@ -128,6 +128,14 @@ static void LCSwizzleInstanceMethodSafely(Class cls, SEL originalAction, SEL swi
     method_exchangeImplementations(originalMethod, swizzledMethod);
 }
 
+// iOS 27 beta 1 UIKit can lack this public iOS 27 property while guest apps already call it.
+static id LCUnavailableNavigationBarMinimization(UINavigationItem *self, SEL _cmd) {
+    return nil;
+}
+
+static void LCSetUnavailableNavigationBarMinimization(UINavigationItem *self, SEL _cmd, id value) {
+}
+
 //⭐️⭐️⭐️⤵️
 static void Real_UIKitGuestHooksInit(void);
 static NSString *const LCExternalURLBlockBypassDepthKey = @"LCExternalURLBlockBypassDepth";
@@ -233,6 +241,17 @@ static void UIKitGuestHooksInit(void) {
 static void Real_UIKitGuestHooksInit(void) {
     NSString *lcGuestAppId = NSUserDefaults.lcGuestAppId;
     if(!NSUserDefaults.lcGuestAppId) return;
+    if (@available(iOS 27.0, *)) {
+        Class navigationItemClass = UINavigationItem.class;
+        SEL getter = NSSelectorFromString(@"navigationBarMinimization");
+        SEL setter = NSSelectorFromString(@"setNavigationBarMinimization:");
+        if (![navigationItemClass instancesRespondToSelector:getter]) {
+            class_addMethod(navigationItemClass, getter, (IMP)LCUnavailableNavigationBarMinimization, "@@:");
+        }
+        if (![navigationItemClass instancesRespondToSelector:setter]) {
+            class_addMethod(navigationItemClass, setter, (IMP)LCSetUnavailableNavigationBarMinimization, "v@:@");
+        }
+    }
 
     // Always install these hooks (unless SideStore); each hook checks the live
     // value of LCForceLandscapeMode itself, so toggling the setting per app

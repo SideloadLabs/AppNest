@@ -197,7 +197,9 @@ public final class DownloadQueueManager: ObservableObject, @unchecked Sendable {
             )
             // Use a background queue so the delegate fires off the main thread,
             // giving us time to move the file before URLSession deletes it.
-            let session = URLSession(configuration: .default, delegate: delegate,
+            // Background configuration keeps the download alive when the device sleeps (upstream 56d61ee).
+            let bgConfig = URLSessionConfiguration.background(withIdentifier: "com.livecontainer.download.\(UUID().uuidString)")
+            let session = URLSession(configuration: bgConfig, delegate: delegate,
                                      delegateQueue: OperationQueue())
             let task = session.downloadTask(with: item.url)
             _tasks[id] = task

@@ -44,11 +44,21 @@ struct LCTweakItem : Hashable {
     // on re-import of the same package and to clean up on delete.
     let isDebImportedTweak: Bool
 
+    static let disabledSuffix = ".disabled"
+
+    // Upstream model: a tweak is disabled by renaming it to "<name>.disabled".
+    var isEnabled: Bool {
+        !fileUrl.lastPathComponent.hasSuffix(LCTweakItem.disabledSuffix)
+    }
+
+    var displayName: String {
+        let name = fileUrl.lastPathComponent
+        return isEnabled ? name : String(name.dropLast(LCTweakItem.disabledSuffix.count))
+    }
+
     var supportsDisableToggle: Bool {
-        // TweakLoader.dylib is the injector itself — disabling it would be
-        // nonsensical (it's what makes tweak loading, including reading this
-        // very disabled-list, work at all), so it never gets the toggle.
-        (isFramework || isTweak) && fileUrl.lastPathComponent != "TweakLoader.dylib"
+        // TweakLoader.dylib is the injector itself; disabling it makes no sense.
+        displayName != "TweakLoader.dylib"
     }
 }
 
@@ -108,7 +118,6 @@ struct LCTweakFolderView : View {
     @State private var isTweakSigning = false
     @State private var isInstallingFromURL = false
     @State private var helpPresent = false
-    @State private var disabledTweaks: Set<String>
     @State private var isolatedManagementPresent = false
     
     @EnvironmentObject private var moveContext: LCTweakMoveContext
@@ -123,7 +132,6 @@ struct LCTweakFolderView : View {
         self.copyMode = copyMode
         _tweakFolders = tweakFolders
         _tweakItems = State(initialValue: LCTweakFolderView.loadTweakItems(baseUrl))
-        _disabledTweaks = State(initialValue: LCTweakFolderView.loadDisabledTweaks(baseUrl))
     }
     
     var body: some View {
@@ -216,7 +224,6 @@ struct LCTweakFolderView : View {
         }
         .onAppear {
             reloadTweakItems()
-            disabledTweaks = Self.loadDisabledTweaks(baseUrl)
             syncRootTweakFoldersIfNeeded()
         }
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseUrl.lastPathComponent)
@@ -391,13 +398,13 @@ struct LCTweakFolderView : View {
 
     private func tweakItemLabel(_ tweakItem: LCTweakItem) -> some View {
         Label {
-            Text(tweakItem.fileUrl.lastPathComponent)
+            Text(tweakItem.displayName)
                 .lineLimit(1)
         } icon: {
             Image(systemName: iconName(for: tweakItem))
                 .frame(width: 20, height: 20)
         }
-        .opacity(tweakItem.supportsDisableToggle && isTweakDisabled(tweakItem) ? 0.4 : 1)
+        .opacity(isTweakDisabled(tweakItem) ? 0.4 : 1)
     }
 
     private func iconName(for tweakItem: LCTweakItem) -> String {
@@ -417,7 +424,7 @@ struct LCTweakFolderView : View {
     }
 
     private func isTweakDisabled(_ tweakItem: LCTweakItem) -> Bool {
-        disabledTweaks.contains(tweakItem.fileUrl.lastPathComponent)
+        !tweakItem.isEnabled
     }
 
     private func dropDraggedItem(into tweakItem: LCTweakItem) -> Bool {
@@ -439,15 +446,11 @@ struct LCTweakFolderView : View {
             for i in indexSet {
                 let tweakItem = tweakItems[i]
                 try fm.removeItem(at: tweakItem.fileUrl)
-                if tweakItem.supportsDisableToggle {
-                    disabledTweaks.remove(tweakItem.fileUrl.lastPathComponent)
-                }
                 if tweakItem.isDebImportedTweak {
                     DebImporter.removeTweak(named: tweakItem.fileUrl.lastPathComponent, from: baseUrl)
                 }
                 indexToRemove.append(i)
             }
-            try persistDisabledTweaks()
         } catch {
             errorShow = true
             errorInfo = error.localizedDescription
@@ -456,7 +459,7 @@ struct LCTweakFolderView : View {
         if isRoot {
             for iToRemove in indexToRemove {
                 tweakFolders.removeAll(where: { s in
-                    return s == tweakItems[iToRemove].fileUrl.lastPathComponent
+                    return s == tweakItems[iToRemove].displayName
                 })
             }
         }
@@ -473,10 +476,6 @@ struct LCTweakFolderView : View {
             indexToRemove = tweakItems.firstIndex(where: { s in
                 return s == tweakItem
             })
-            if tweakItem.supportsDisableToggle {
-                disabledTweaks.remove(tweakItem.fileUrl.lastPathComponent)
-                try persistDisabledTweaks()
-            }
             if tweakItem.isDebImportedTweak {
                 DebImporter.removeTweak(named: tweakItem.fileUrl.lastPathComponent, from: baseUrl)
             }
@@ -492,13 +491,13 @@ struct LCTweakFolderView : View {
         tweakItems.remove(at: indexToRemove)
         if isRoot {
             tweakFolders.removeAll(where: { s in
-                return s == tweakItem.fileUrl.lastPathComponent
+                return s == tweakItem.displayName
             })
         }
     }
     
     func renameTweakItem(tweakItem: LCTweakItem) async {
-        guard let newName = await renameFileInput.open(initVal: tweakItem.fileUrl.lastPathComponent), newName != "" else {
+        guard let newName = await renameFileInput.open(initVal: tweakItem.displayName), newName != "" else {
             return
         }
         
@@ -508,7 +507,8 @@ struct LCTweakFolderView : View {
         guard let indexToRename = indexToRename else {
             return
         }
-        let newUrl = self.baseUrl.appendingPathComponent(newName)
+        let newFileName = tweakItem.isEnabled ? newName : newName + LCTweakItem.disabledSuffix
+        let newUrl = self.baseUrl.appendingPathComponent(newFileName)
         
         let fm = FileManager()
         do {
@@ -517,17 +517,6 @@ struct LCTweakFolderView : View {
             errorShow = true
             errorInfo = error.localizedDescription
             return
-        }
-        if tweakItem.supportsDisableToggle, disabledTweaks.contains(tweakItem.fileUrl.lastPathComponent) {
-            disabledTweaks.remove(tweakItem.fileUrl.lastPathComponent)
-            disabledTweaks.insert(newUrl.lastPathComponent)
-            do {
-                try persistDisabledTweaks()
-            } catch {
-                errorShow = true
-                errorInfo = error.localizedDescription
-                return
-            }
         }
         tweakItems.remove(at: indexToRename)
         // Renaming a deb-imported folder is otherwise allowed, but its entries in
@@ -543,7 +532,7 @@ struct LCTweakFolderView : View {
         tweakItems.insert(newTweakItem, at: indexToRename)
 
         if isRoot {
-            let indexToRename2 = tweakFolders.firstIndex(of: tweakItem.fileUrl.lastPathComponent)
+            let indexToRename2 = tweakFolders.firstIndex(of: tweakItem.displayName)
             guard let indexToRename2 = indexToRename2 else {
                 return
             }
@@ -655,21 +644,28 @@ struct LCTweakFolderView : View {
         guard tweakItem.supportsDisableToggle else {
             return
         }
-        let name = tweakItem.fileUrl.lastPathComponent
-        let wasDisabled = disabledTweaks.contains(name)
-        if disabledTweaks.contains(name) {
-            disabledTweaks.remove(name)
-        } else {
-            disabledTweaks.insert(name)
-        }
+        let wasEnabled = tweakItem.isEnabled
+        let newName = wasEnabled ? tweakItem.displayName + LCTweakItem.disabledSuffix : tweakItem.displayName
+        let newUrl = baseUrl.appendingPathComponent(newName)
         do {
-            try persistDisabledTweaks()
-            triggerToggleHaptic(enabled: wasDisabled)
+            try FileManager.default.moveItem(at: tweakItem.fileUrl, to: newUrl)
         } catch {
             errorShow = true
             errorInfo = error.localizedDescription
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
         }
+        if let index = tweakItems.firstIndex(of: tweakItem) {
+            tweakItems[index] = LCTweakItem(
+                fileUrl: newUrl,
+                isFolder: tweakItem.isFolder,
+                isFramework: tweakItem.isFramework,
+                isTweak: tweakItem.isTweak,
+                isDebImportedTweak: tweakItem.isDebImportedTweak
+            )
+        }
+        triggerToggleHaptic(enabled: !wasEnabled)
+        syncRootTweakFoldersIfNeeded()
     }
 
     private func triggerToggleHaptic(enabled: Bool) {
@@ -716,10 +712,6 @@ struct LCTweakFolderView : View {
         }
         do {
             try fm.moveItem(at: sourceURL, to: destinationURL)
-            try Self.removeDisabledFlag(name: sourceURL.lastPathComponent, in: sourceFolderURL)
-            if sourceFolderURL == baseUrl {
-                disabledTweaks.remove(sourceURL.lastPathComponent)
-            }
             reloadTweakItems()
             syncRootTweakFoldersIfNeeded()
         } catch {
@@ -735,6 +727,7 @@ struct LCTweakFolderView : View {
     private static func loadTweakItems(_ folderURL: URL) -> [LCTweakItem] {
         var items: [LCTweakItem] = []
         let fm = FileManager.default
+        Self.migrateLegacyDisabledTweaks(folderURL)
         do {
             let files = try fm.contentsOfDirectory(atPath: folderURL.path)
             for fileName in files {
@@ -749,8 +742,9 @@ struct LCTweakFolderView : View {
                 let fileUrl = folderURL.appendingPathComponent(fileName)
                 var isDirectory: ObjCBool = false
                 fm.fileExists(atPath: fileUrl.path, isDirectory: &isDirectory)
-                let isFramework = isDirectory.boolValue && fileUrl.lastPathComponent.hasSuffix(".framework")
-                let isTweak = !isDirectory.boolValue && fileUrl.lastPathComponent.hasSuffix(".dylib")
+                let baseName = fileName.hasSuffix(LCTweakItem.disabledSuffix) ? String(fileName.dropLast(LCTweakItem.disabledSuffix.count)) : fileName
+                let isFramework = isDirectory.boolValue && baseName.hasSuffix(".framework")
+                let isTweak = !isDirectory.boolValue && baseName.hasSuffix(".dylib")
                 let isDebImportedTweak = isDirectory.boolValue && fm.fileExists(atPath: fileUrl.appendingPathComponent(DebImporter.debTweakMarkerName).path)
                 items.append(LCTweakItem(fileUrl: fileUrl, isFolder: isDirectory.boolValue, isFramework: isFramework, isTweak: isTweak, isDebImportedTweak: isDebImportedTweak))
             }
@@ -765,43 +759,24 @@ struct LCTweakFolderView : View {
         }
     }
 
-    private static func loadDisabledTweaks(_ folderURL: URL) -> Set<String> {
+    // Older builds stored disabled names in TweakInfo.plist ("disabledItems"). Convert them to the
+    // upstream ".disabled" filename convention once, then drop the key.
+    private static func migrateLegacyDisabledTweaks(_ folderURL: URL) {
         let infoPath = folderURL.appendingPathComponent("TweakInfo.plist").path
-        guard let info = NSDictionary(contentsOfFile: infoPath),
+        guard let info = NSMutableDictionary(contentsOfFile: infoPath),
               let disabled = info[lcDisabledTweaksKey] as? [String] else {
-            return []
-        }
-        return Set(disabled)
-    }
-
-    private func persistDisabledTweaks() throws {
-        let infoPath = baseUrl.appendingPathComponent("TweakInfo.plist").path
-        let info = NSMutableDictionary(contentsOfFile: infoPath) ?? NSMutableDictionary()
-        if disabledTweaks.isEmpty {
-            info.removeObject(forKey: lcDisabledTweaksKey)
-        } else {
-            info[lcDisabledTweaksKey] = disabledTweaks.sorted()
-        }
-        if !info.write(toFile: infoPath, atomically: true) {
-            throw "lc.tweakView.error.updateSettings".loc
-        }
-    }
-
-    private static func removeDisabledFlag(name: String, in folderURL: URL) throws {
-        let infoPath = folderURL.appendingPathComponent("TweakInfo.plist").path
-        let info = NSMutableDictionary(contentsOfFile: infoPath) ?? NSMutableDictionary()
-        guard var disabled = info[lcDisabledTweaksKey] as? [String] else {
             return
         }
-        disabled.removeAll { $0 == name }
-        if disabled.isEmpty {
-            info.removeObject(forKey: lcDisabledTweaksKey)
-        } else {
-            info[lcDisabledTweaksKey] = disabled
+        let fm = FileManager.default
+        for name in disabled where !name.hasSuffix(LCTweakItem.disabledSuffix) {
+            let src = folderURL.appendingPathComponent(name)
+            let dst = folderURL.appendingPathComponent(name + LCTweakItem.disabledSuffix)
+            if fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) {
+                try? fm.moveItem(at: src, to: dst)
+            }
         }
-        if !info.write(toFile: infoPath, atomically: true) {
-            throw "lc.tweakView.error.updateSettings".loc
-        }
+        info.removeObject(forKey: lcDisabledTweaksKey)
+        info.write(toFile: infoPath, atomically: true)
     }
 
     private func syncRootTweakFoldersIfNeeded() {
@@ -811,14 +786,14 @@ struct LCTweakFolderView : View {
         let fm = FileManager.default
         do {
             let dirs = try fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)
-            tweakFolders = dirs.filter { name in
+            tweakFolders = Set(dirs.filter { name in
                 if name == "TweakInfo.plist" || name == "TweakLoader.dylib" {
                     return false
                 }
                 let url = LCPath.tweakPath.appendingPathComponent(name)
                 var isDir: ObjCBool = false
                 return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
-            }.sorted()
+            }.map { $0.hasSuffix(LCTweakItem.disabledSuffix) ? String($0.dropLast(LCTweakItem.disabledSuffix.count)) : $0 }).sorted()
         } catch {
             NSLog("[LC] failed to sync tweak folders \(error.localizedDescription)")
         }

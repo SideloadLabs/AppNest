@@ -66,6 +66,14 @@ static int (*orig_getifaddrs)(struct ifaddrs **ifap);
 static unsigned int (*orig_if_nametoindex)(const char *ifname);
 static char *(*orig_if_indextoname)(unsigned int ifindex, char *ifname);
 static struct if_nameindex *(*orig_if_nameindex)(void);
+
+// fishhook only fills orig_* when an already-loaded image imports the symbol. For guest images loaded
+// later (or tweaks that re-capture the hook), orig_* stays NULL, which made the hooks fail (-1 / ENOSYS)
+// or crash (sigaction). Resolve the real implementation lazily instead.
+#define LC_RESOLVE_ORIG(ptr, name) do { \
+    if (!(ptr)) { *(void **)&(ptr) = dlsym(RTLD_DEFAULT, name); } \
+} while (0)
+
 static BOOL gDidRunDyldHooksInit = NO;
 static BOOL gSpoofNetworkInfoEnabled = NO;
 static BOOL gSpoofWiFiAddressEnabled = NO;
@@ -987,6 +995,7 @@ static CFDictionaryRef hook_CFNetworkCopySystemProxySettings(void) {
 }
 
 static int hook_getifaddrs(struct ifaddrs **ifap) {
+    LC_RESOLVE_ORIG(orig_getifaddrs, "getifaddrs");
     if (!orig_getifaddrs) {
         return -1;
     }
@@ -1024,6 +1033,7 @@ static int hook_getifaddrs(struct ifaddrs **ifap) {
 }
 
 static char *hook_if_indextoname(unsigned int ifindex, char *ifname) {
+    LC_RESOLVE_ORIG(orig_if_indextoname, "if_indextoname");
     if (!orig_if_indextoname) {
         errno = ENOSYS;
         return NULL;
@@ -1047,6 +1057,7 @@ static char *hook_if_indextoname(unsigned int ifindex, char *ifname) {
 }
 
 static struct if_nameindex *hook_if_nameindex(void) {
+    LC_RESOLVE_ORIG(orig_if_nameindex, "if_nameindex");
     if (!orig_if_nameindex) {
         return NULL;
     }
@@ -1097,6 +1108,7 @@ static struct if_nameindex *hook_if_nameindex(void) {
 }
 
 static unsigned int hook_if_nametoindex(const char *ifname) {
+    LC_RESOLVE_ORIG(orig_if_nametoindex, "if_nametoindex");
     if (!orig_if_nametoindex) {
         errno = ENOSYS;
         return 0;
@@ -1149,6 +1161,7 @@ static inline void lc_rewriteSelfCSFlagsInPlace(void *useraddr) {
 }
 
 static int hook_csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize) {
+    LC_RESOLVE_ORIG(orig_csops, "csops");
     int rv = -1;
     if (orig_csops) {
         rv = orig_csops(pid, ops, useraddr, usersize);
@@ -1164,6 +1177,7 @@ static int hook_csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersi
 }
 
 static int hook_csops_audittoken(pid_t pid, unsigned int ops, void *useraddr, size_t usersize, audit_token_t *token) {
+    LC_RESOLVE_ORIG(orig_csops_audittoken, "csops_audittoken");
     int rv = -1;
     if (orig_csops_audittoken) {
         rv = orig_csops_audittoken(pid, ops, useraddr, usersize, token);
@@ -1444,6 +1458,11 @@ static void hook_SSL_CTX_set_custom_verify(void *ctx, int mode, int (*callback)(
 // MARK : Signal Handlers
 
 int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict oact) {
+    LC_RESOLVE_ORIG(orig_sigaction, "sigaction");
+    if (!orig_sigaction) {
+        errno = ENOSYS;
+        return -1;
+    }
     // Call the original function first
     int result = orig_sigaction(sig, act, oact);
 
