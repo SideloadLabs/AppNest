@@ -1126,7 +1126,7 @@ private struct ManageSourcesSheet: View {
                 }
             }
         }
-        .confirmationDialog(
+        .alert(
             "lc.sources.removeConfirmation.title".loc,
             isPresented: Binding<Bool>(
                 get: { sourcePendingRemoval != nil },

@@ -1597,6 +1597,40 @@ int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigacti
     return result;
 }
 
+// Called right before jumping into the guest's main. Tweaks that fished their own `sigaction` slot
+// install their handler without going through hook_sigaction, so adopt whatever fatal-signal handler is
+// installed *now*: remember it as the guest's and put the logging handler in front of it.
+void LCInstallCrashDiagnostics(void) {
+    int (*realSigaction)(int, const struct sigaction *, struct sigaction *) = (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(RTLD_DEFAULT, "sigaction");
+    if (!realSigaction) return;
+    static const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE, SIGSYS};
+    for (size_t i = 0; i < sizeof(sigs)/sizeof(sigs[0]); i++) {
+        int sig = sigs[i];
+        struct sigaction cur;
+        memset(&cur, 0, sizeof(cur));
+        if (realSigaction(sig, NULL, &cur) != 0) continue;
+        BOOL hasHandler = (cur.sa_flags & SA_SIGINFO) ? (cur.sa_sigaction != NULL) : (cur.sa_handler != SIG_DFL && cur.sa_handler != SIG_IGN);
+        if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == lc_fatal_signal_handler) continue;
+        if (hasHandler) {
+            gLCGuestSigActions[sig] = cur;
+            gLCGuestSigSet[sig] = YES;
+            Dl_info dl;
+            const void *h = (cur.sa_flags & SA_SIGINFO) ? (const void *)cur.sa_sigaction : (const void *)cur.sa_handler;
+            NSLog(@"[LC] adopted existing handler for signal %d (%s) at %p (%s)", sig, strsignal(sig), h,
+                  (dladdr(h, &dl) && dl.dli_fname) ? strrchr(dl.dli_fname, '/') + 1 : "?");
+        } else {
+            gLCGuestSigSet[sig] = NO;
+        }
+        struct sigaction mine;
+        memset(&mine, 0, sizeof(mine));
+        mine.sa_sigaction = lc_fatal_signal_handler;
+        mine.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&mine.sa_mask);
+        realSigaction(sig, &mine, NULL);
+    }
+    NSLog(@"[LC] crash diagnostics armed");
+}
+
 // Advanced Signal handler hook
 // int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict oact) {
 //     int result = orig_sigaction(sig, act, oact);

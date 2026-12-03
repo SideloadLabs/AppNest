@@ -16,6 +16,7 @@ import SwiftUI
 
 struct LCUpdatesView: View {
     @EnvironmentObject private var sharedModel: SharedModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     // ── Internal model ────────────────────────────────────────────────────────
 
@@ -128,7 +129,8 @@ struct LCUpdatesView: View {
                         .frame(maxWidth: .infinity, minHeight: 300)
 
                     } else {
-                        VStack(spacing: 8) {
+                        // One column on iPhone; adaptive multi-column grid at regular width (iPad).
+                        LazyVGrid(columns: horizontalSizeClass == .regular ? [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)] : [GridItem(.flexible())], spacing: 8) {
                             ForEach(updateEntries) { entry in
                                 let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
                                 let isQueued         = queuedBundleIds.contains(bundleId)

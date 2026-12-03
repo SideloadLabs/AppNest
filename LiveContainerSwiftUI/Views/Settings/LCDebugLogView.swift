@@ -155,7 +155,8 @@ struct LCDebugLogView: View {
                 .disabled(files.isEmpty)
             }
         }
-        .confirmationDialog("Clear all debug logs?", isPresented: $showClearAllConfirm, titleVisibility: .visible) {
+        // .alert (centered) rather than .confirmationDialog: with the iPad sidebar the dialog popover anchored to the wrong spot.
+        .alert("Clear all debug logs?", isPresented: $showClearAllConfirm) {
             Button("Clear All", role: .destructive) {
                 lcClearAllLogFiles()
                 files = lcListDebugLogFiles()
