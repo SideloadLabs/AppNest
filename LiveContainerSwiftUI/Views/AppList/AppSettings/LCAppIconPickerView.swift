@@ -1,7 +1,5 @@
-//
 //  LCAppIconPickerView.swift
-//  LiveContainerSwiftUI
-//
+// LiveContainerSwiftUI
 
 import SwiftUI
 import UniformTypeIdentifiers

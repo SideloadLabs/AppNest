@@ -1,9 +1,5 @@
-//
-//  LCMultitaskXPCService.h
-//  LiveContainer
-//
-//  Created by Duy Tran on 29/4/26.
-//
+//  LCMultitaskXPCService.h LiveContainer
+// Created by Duy Tran on 29/4/26.
 
 #import <Foundation/Foundation.h>
 #import "UIKitPrivate+MultitaskSupport.h"

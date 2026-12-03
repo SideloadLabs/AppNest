@@ -1,6 +1,7 @@
 #import "FoundationPrivate.h"
 #import "LCBackupPolicyManager.h"
 #import "LCMachOUtils.h"
+extern uint32_t dyld_get_sdk_version(const struct mach_header *mh);
 #import "LCSharedUtils.h"
 #import "LCDebugLog.h"
 #import "UIKitPrivate.h"
@@ -329,19 +330,8 @@ static NSString *LCValidatedHomePath(void) {
     return lcUserDefaults;
 }
 + (instancetype)lcSharedDefaults {
-    // Was checking `lcUserDefaults` (the *other* global, from the accessor
-    // right above) instead of `lcSharedDefaults` itself. Guest processes
-    // never hit this: LiveContainerMain sets both globals directly and
-    // unconditionally at boot, so this lazy path never actually runs there.
-    // But the host app's own SwiftUI entry point (LiveContainerSwiftUIApp)
-    // never calls LiveContainerMain — and the host process is exactly where
-    // AppSceneViewController/DecoratedAppSceneViewController run for
-    // multitask hosting, reading LCForceLandscapeMode through this accessor.
-    // If anything in the host touched +lcUserDefaults first (setting that
-    // global non-nil), this guard would then skip initializing
-    // lcSharedDefaults forever, and every multitask-side Force Landscape
-    // Mode check would silently read nil -> NO regardless of what was
-    // actually written.
+    // Was checking `lcUserDefaults` (the *other* global, from the
+    // accessor right above) instead of `lcSharedDefaults` itself.
     if(!lcSharedDefaults) {
         lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName: [LCSharedUtils appGroupID]];
     }
@@ -924,25 +914,15 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         SecItemGuestHooksInit();
         NSFMGuestHooksInit();
     }
-    // background-suspend lock fix should always run: it only protects against
-    // RunningBoard killing the guest for held file locks, independent of the
-    // SideStore launch path
+    // background-suspend lock fix should always run: it only protects against RunningBoard
+    // killing the guest for held file locks, independent of the SideStore launch path
     initDead10ccFix();
     if(isLiveProcess) {
         NSURLSCGuestHooksInit();
     }
     
-    // Initialize Ghost-style device spoofing (profile-based with per-feature overrides)
-    //
-    // Same failure category as the spoofSDKVersion fix above: SideStore's own
-    // code makes @available / OS-version-gated decisions, and spoofing
-    // UIDevice.systemVersion / NSProcessInfo.operatingSystemVersion to a
-    // profile value (e.g. "18.1") that doesn't match the real OS actually
-    // running lets it decide a class/method is (or isn't) available when the
-    // real runtime disagrees — that's the same class of "unrecognized
-    // selector" crash as before, just from a different spoofed value.
-    // Force it off for SideStore regardless of the per-app setting, same as
-    // spoofSDKVersion.
+    // Initialize Ghost-style device spoofing (profile-based with per-feature overrides)  Same failure category
+    // as the spoofSDKVersion fix above: SideStore's own code makes @available / OS-version-gated
     BOOL useProfileSpoofing = !isSideStore && [guestAppInfo[@"deviceSpoofingEnabled"] boolValue];
     BOOL legacyContainerIDFVEnabled = [guestContainerInfo[@"spoofIdentifierForVendor"] boolValue];
     BOOL containerSpoofProfileEnabled = !isSideStore && [guestContainerInfo[@"spoofProfileEnabled"] boolValue];
@@ -1424,21 +1404,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, NSSetUncaughtExceptionHandler, hook_do_nothing, nil);
     
     BOOL hookDlopen = !isSideStore && !isSharedBundle && LCSharedUtils.certificatePassword && isLiveProcess;
-    // SDK version spoofing overrides dyld_program_sdk_at_least/dyld_get_program_sdk_version,
-    // which CoreData's store-loading path (NSPersistentContainer ->
-    // NSPersistentStoreCoordinator) branches its internal behavior on. Feeding
-    // SideStore's bundled AltStoreCore a fake SDK version makes that codepath
-    // assume a different object shape than what's actually present at
-    // runtime, which is what crashes it with "unrecognized selector sent to
-    // instance" inside its persistent store setup. Same category of
-    // incompatibility as the other isSideStore special-cases in this file —
-    // force it off for SideStore regardless of the per-app setting, rather
-    // than leave a user-configurable option that reliably crashes this one app.
+    // SDK version spoofing overrides dyld_program_sdk_at_least/dyld_get_program_sdk_version, which CoreData's
+    // store-loading path (NSPersistentContainer -> NSPersistentStoreCoordinator) branches its
     uint32_t spoofSDKVersion = isSideStore ? 0 : [guestAppInfo[@"spoofSDKVersion"] unsignedIntValue];
-    // The host is linked against a newer SDK than most guests. On iOS 26+ UIKit then
-    // enforces newer scene-lifecycle rules on legacy guests (SIGTRAP in a FrontBoard
-    // scene-update callback right after UIApplicationMain). Present such guests with
-    // their own build SDK unless the user configured something explicit.
+    // The host is linked against a newer SDK than most guests. On iOS 26+ UIKit then enforces newer scene-
+    // lifecycle rules on legacy guests (SIGTRAP in a FrontBoard scene-update callback right after
     if (!spoofSDKVersion && !isSideStore && ![guestAppInfo[@"is32bit"] boolValue] && !isSharedBundle) {
         if (@available(iOS 26.0, *)) {
             __block uint32_t guestSdk = 0;
@@ -1453,20 +1423,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     DyldHooksInit([guestAppInfo[@"hideLiveContainer"] boolValue], hookDlopen, spoofSDKVersion);
     
-    // IDFV spoofing is handled by UIKit+GuestHooks.m via UIDevice.identifierForVendor swizzle,
-    // which supports both blocking (blockDeviceInfoReads) and spoofing with a stable public API.
-    // No need to also hook LSApplicationWorkspace.deviceIdentifierForVendor here.
+    // IDFV spoofing is handled by UIKit+GuestHooks.m via UIDevice.identifierForVendor swizzle, which
+    // supports both blocking (blockDeviceInfoReads) and spoofing with a stable public API.
 
-    // Per-container device spoofing overrides (LCContainerView.swift "Container Device
-    // Spoofing" section). These are independent of, and take precedence over, the
-    // app-level profile spoofing above -- a container can turn spoofing on even if the
-    // app-level toggle is off, and any field it sets here overrides the profile value.
-    //
-    // Not every container-level field has a native counterpart yet:
-    //  - spoofSystemName has no override setter (DeviceSpoofing.m only ever reports "iOS").
-    //  - spoofSubscriberIdentifier / spoofSubscriberCarrierTokenBase64 / SIM-inserted state
-    //    have no corresponding hooks in DeviceSpoofing.m at all (no CTTelephonyNetworkInfo
-    //    subscriber/SIM hooks exist), so those three fields are stored but not yet enforced.
+    // Per-container device spoofing overrides
+    // (LCContainerView.swift "Container Device Spoofing"
     if (containerSpoofProfileEnabled) {
         NSString *containerDeviceName = guestContainerInfo[@"spoofDeviceName"];
         if (containerDeviceName.length > 0) {
@@ -1585,14 +1546,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     if([guestAppInfo[@"dontInjectTweakLoader"] boolValue] && ![guestAppInfo[@"dontLoadTweakLoader"] boolValue]) {
         tweakLoaderLoaded = true;
-        // This is the runtime fallback used when the exec couldn't be patched
-        // to load TweakLoader.dylib automatically (most commonly
-        // PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER -- see LCAppInfo.m,
-        // where that sets dontInjectTweakLoader=YES on import). The result
-        // was never checked here, so if this dlopen itself fails for any
-        // reason, every tweak in TweakLoader.dylib (Force Landscape Mode,
-        // the keychain hooks, all of it) silently never runs, with nothing
-        // in any log to say why.
+        // This is the runtime fallback used when the exec couldn't be patched to load TweakLoader.dylib
+        // automatically (most commonly PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER -- see LCAppInfo.m, where that
         void *tweakLoaderHandle;
         if([guestAppInfo[@"hideLiveContainer"] boolValue]) {
             tweakLoaderHandle = dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"].UTF8String, RTLD_LAZY|RTLD_GLOBAL);

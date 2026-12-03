@@ -1,17 +1,5 @@
-//
-//  DebImporter.swift
-//  LiveContainerSwiftUI
-//
-//  Imports rootless-jailbreak .deb tweak packages into a LiveContainer/AppNest tweak
-//  folder, reusing the existing ar/tar extraction (unarchive.m -> libarchive) and MachO
-//  rpath-patching code already used for manually-imported dylib/framework tweaks.
-//
-//  Adapted from Vishram1123/LiveContainer's feature/deb-tweak-import branch. Signing is
-//  intentionally not handled here: LCUtils.signTweaks already walks a tweak folder
-//  recursively (LCUtilsExtensions.swift), so a deb-imported package's nested dylibs are
-//  discovered and signed the same way as any other tweak, with no separate "sign this
-//  package" step.
-//
+//  DebImporter.swift LiveContainerSwiftUI  Imports rootless-jailbreak .deb tweak packages into a
+// LiveContainer/AppNest tweak folder, reusing the existing ar/tar extraction (unarchive.m -> libarchive)
 
 import Foundation
 
@@ -42,10 +30,8 @@ struct DebImportResult {
 }
 
 enum DebImporter {
-    // Marks a deb-imported tweak's own folder so it can be told apart from a folder the
-    // user created themselves to group tweaks (LCTweaksView.swift shows a different icon
-    // for it, and reuses this same marker to know it's safe to overwrite on re-import of
-    // the same package, and to clean up its redirect/jbroot bookkeeping on delete).
+    // Marks a deb-imported tweak's own folder so it can be told apart from a folder the user created
+    // themselves to group tweaks (LCTweaksView.swift shows a different icon for it, and reuses this same
     static let debTweakMarkerName = ".lc_deb_tweak"
 
     private static let supportedScriptCommands: Set<String> = ["mv", "cp", "mkdir", "ln"]
@@ -56,10 +42,8 @@ enum DebImporter {
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: workDir) }
 
-        // Step 1: extract the outer `ar` container. This yields flat files:
-        // debian-binary, control.tar.*, data.tar.* -- reusing the same extract()
-        // used for IPA unzipping, since libarchive's "all formats" reader already
-        // understands `ar`.
+        // Step 1: extract the outer `ar` container. This yields flat files: debian-binary, control.tar.*,
+        // data.tar.* -- reusing the same extract() used for IPA unzipping, since libarchive's "all formats"
         let outerDir = workDir.appendingPathComponent("outer")
         try fm.createDirectory(at: outerDir, withIntermediateDirectories: true)
         guard extract(debUrl.path, outerDir.path, Progress()) == 0 else {
@@ -96,9 +80,8 @@ enum DebImporter {
             }
         }
 
-        // Step 4: name the tweak (control's Name/Package field, else the .deb's own
-        // filename) and mirror its whole payload tree into a subfolder of that name so
-        // the original layout -- and thus every resource path inside it -- is preserved.
+        // Step 4: name the tweak (control's Name/Package field, else the .deb's own filename) and mirror its whole
+        // payload tree into a subfolder of that name so the original layout -- and thus every resource
         let controlFileUrl = workDir.appendingPathComponent("control").appendingPathComponent("control")
         var tweakName: String?
         if let controlText = try? String(contentsOf: controlFileUrl, encoding: .utf8) {
@@ -124,11 +107,8 @@ enum DebImporter {
 
     private static func sanitizeFolderName(_ raw: String) -> String {
         var cleaned = raw.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces)
-        // This comes straight from the .deb's own (untrusted) control file, and is about to
-        // be used as a single path component. Strip leading dots so it can never resolve to
-        // "." or ".." (a path-traversal escape out of the tweak folder via
-        // appendingPathComponent) and can never collide with our own dotfile bookkeeping
-        // (.lc_deb_redirects.plist, .lc_shared_jbroot, .lc_deb_tweak).
+        // This comes straight from the .deb's own (untrusted) control file,
+        // and is about to be used as a single path component.
         while cleaned.hasPrefix(".") {
             cleaned.removeFirst()
         }
@@ -136,11 +116,8 @@ enum DebImporter {
     }
 
     // MARK: - Safe control-script subset
-    //
-    // We never execute postinst/preinst as shell scripts. We only recognize a
-    // small set of file operations (mv, cp, mkdir, ln -s) and apply just their
-    // effect against the extracted data.tar tree. Anything else is left
-    // un-run and reported back so the caller can warn the user.
+    //  We never execute postinst/preinst as shell scripts. We only recognize a small set of file operations
+    // (mv, cp, mkdir, ln -s) and apply just their effect against the extracted data.tar tree.
 
     private static func applyControlScript(_ script: String, dataRoot: URL) -> [String] {
         var warnings: [String] = []
@@ -227,13 +204,8 @@ enum DebImporter {
     }
 
     // MARK: - Payload layout remap
-    //
-    // The whole data.tar payload is mirrored as-is under <destination>/<tweakName>/, so
-    // the tweak's own directory structure (and thus every relative reference inside it)
-    // stays intact -- TweakLoader.m's recursive loader already finds .dylib/.framework
-    // at arbitrary depth, so nesting doesn't stop it from finding them. Anything the
-    // tweak's binary references by *absolute* path (its own bundle, typically) needs a
-    // redirect entry since that path no longer exists on disk -- see recordRedirects.
+    //  The whole data.tar payload is mirrored as-is under <destination>/<tweakName>/, so the tweak's own
+    // directory structure (and thus every relative reference inside it) stays intact -- TweakLoader.m's
 
     private static func installPayload(from dataRoot: URL, into destination: URL, tweakName: String) throws -> [String] {
         let fm = FileManager.default
@@ -250,10 +222,8 @@ enum DebImporter {
         let tweakDir = destination.appendingPathComponent(tweakName)
         var existingIsDir: ObjCBool = false
         if fm.fileExists(atPath: tweakDir.path, isDirectory: &existingIsDir) {
-            // Only replace something we recognize as our own previous import of this same
-            // tweak (marked with debTweakMarkerName) -- never a folder the user created
-            // themselves, which a same-named .deb would otherwise silently wipe out with
-            // no confirmation.
+            // Only replace something we recognize as our own previous import of this same tweak (marked with
+            // debTweakMarkerName) -- never a folder the user created themselves, which a same-named .deb would
             let looksLikeOurs = existingIsDir.boolValue && fm.fileExists(atPath: tweakDir.appendingPathComponent(debTweakMarkerName).path)
             guard looksLikeOurs else {
                 throw DebImportError.nameCollision(tweakName)
@@ -263,14 +233,8 @@ enum DebImporter {
         try fm.copyItem(at: effectiveRoot, to: tweakDir)
         fm.createFile(atPath: tweakDir.appendingPathComponent(debTweakMarkerName).path, contents: nil)
 
-        // FileManager's enumerator below canonicalizes the URLs it yields (e.g. adding a
-        // /private prefix) but doesn't canonicalize the *base* URL it was given, so
-        // resolving symlinks on both sides independently before comparing is what makes
-        // the comparison correct regardless of which side (if either) needed it.
-        //
-        // This still avoids searching for tweakName as a path *component* (which breaks if
-        // the payload contains a directory sharing the tweak's own name, e.g. a tweak named
-        // "Frameworks" shipping its own Library/Frameworks/Foo.framework).
+        // FileManager's enumerator below canonicalizes the URLs it yields (e.g. adding a /private prefix) but doesn't
+        // canonicalize the *base* URL it was given, so resolving symlinks on both sides independently
         let canonicalTweakDirPath = tweakDir.resolvingSymlinksInPath().path
         func relativeComponents(under url: URL) -> [String]? {
             let path = url.resolvingSymlinksInPath().path
@@ -279,40 +243,8 @@ enum DebImporter {
             return path.dropFirst(canonicalTweakDirPath.count + 1).split(separator: "/").map(String.init)
         }
 
-        // absolute path (as the tweak's own compiled-in strings would reference it) -> where
-        // we actually put it, so the native path-redirect hook in TweakLoader can resolve it.
-        //
-        // The "where we put it" side is stored *relative to destination* (the folder this
-        // .deb was imported into), not as an absolute path: that folder lives inside
-        // AppNest's own app container or the shared app-group container, and both of those
-        // roots can change out from under an already-imported tweak (AppNest being
-        // reinstalled/updated gets a brand new sandbox container UUID, and "convert app to
-        // shared" physically moves the whole tweak folder from one root to the other). An
-        // absolute path baked in at import time goes stale the moment either happens,
-        // silently breaking every redirect until the tweak is re-imported. Storing a
-        // root-relative path and letting DebPathRedirect.m re-resolve it against whichever
-        // root is actually current at each launch keeps the mapping valid across both.
-        //
-        // Some tweaks reference dependencies -- their own co-bundled ones (e.g. a Swift
-        // runtime framework shipped in the same .deb) as well as ones from a *different*
-        // tweak entirely (e.g. one package's dylib linking a shared framework a separate
-        // "support library" package installs) -- via "@loader_path/.jbroot/..." instead of
-        // @rpath. ".jbroot" is a convention from real rootless jailbreaks: a symlink next to
-        // every installed dylib pointing back at the (possibly randomized) real jailbreak
-        // root, so tweaks find absolute-looking paths without hardcoding where the root
-        // actually is. dyld resolves that symlink itself at dlopen time.
-        //
-        // Every deb-imported tweak's own payload lives nested under its own subfolder
-        // (<destination>/<tweakName>/...), so a ".jbroot" pointing at just *that* tweak's
-        // own subfolder would resolve same-package dependencies but never find another
-        // package's files. Instead, every tweak's ".jbroot" points at one shared location,
-        // <destination>/.lc_shared_jbroot -- a flat mirror (see rebuildSharedJbroot) of
-        // every framework/bundle across every currently-imported tweak *in this same
-        // folder*, keyed by original absolute path -- so cross-package and same-package
-        // dependencies resolve the same way. It's rebuilt on every import, so import order
-        // doesn't matter. This does NOT help a dependency on a real system library that was
-        // never shipped in any .deb (e.g. libroothide.dylib itself) -- there's nothing on
-        // disk for the mirror to point at.
+        // absolute path (as the tweak's own compiled-in strings would reference it) -> where we
+        // actually put it, so the native path-redirect hook in TweakLoader can resolve it.
         func createJbrootSymlink(in directory: URL) {
             guard let relative = relativeComponents(under: directory) else { return }
             // +1: one more hop than reaching tweakDir, to reach destination (where
@@ -366,11 +298,8 @@ enum DebImporter {
         return [tweakName]
     }
 
-    // Called when the user deletes a deb-imported tweak's folder (LCTweaksView.swift), so its
-    // entries in .lc_deb_redirects.plist and its mirrored files under .lc_shared_jbroot don't
-    // linger once the tweak itself is gone -- otherwise DebPathRedirect.m keeps rewriting live
-    // NSBundle/NSFileManager lookups to a path that no longer exists, and other tweaks'
-    // recursive loading keeps trying to dlopen now-dangling symlinks under .lc_shared_jbroot.
+    // Called when the user deletes a deb-imported tweak's folder (LCTweaksView.swift), so its entries in
+    // .lc_deb_redirects.plist and its mirrored files under .lc_shared_jbroot don't linger once the tweak
     static func removeTweak(named tweakName: String, from destination: URL) {
         let plistUrl = destination.appendingPathComponent(".lc_deb_redirects.plist")
         guard let merged = NSDictionary(contentsOf: plistUrl) as? [String: String] else { return }
@@ -380,16 +309,8 @@ enum DebImporter {
         rebuildSharedJbroot(in: destination)
     }
 
-    // Rebuilds <destination>/.lc_shared_jbroot from scratch as a flat mirror of every
-    // framework/bundle any deb-imported tweak under `destination` has ever registered a
-    // redirect for -- the merged .lc_deb_redirects.plist is already exactly that data,
-    // keyed by the resource's original absolute path, so this just re-expresses each
-    // bare-path entry (skipping the "/var/jb"-prefixed duplicate of the same entry, and the
-    // "id:"-prefixed identifier entries, which aren't filesystem paths) as a symlink at the
-    // matching location under .lc_shared_jbroot. Every tweak's own ".jbroot" symlink (see
-    // createJbrootSymlink) and the extra rpath LCPatchAddRPath adds both point at this fixed
-    // location, so refreshing its contents here is all that's needed to pick up a
-    // newly-imported tweak's resources -- no other tweak needs to be re-patched.
+    // Rebuilds <destination>/.lc_shared_jbroot from scratch as a flat mirror of every framework/bundle any
+    // deb-imported tweak under `destination` has ever registered a redirect for -- the merged
     private static func rebuildSharedJbroot(in destination: URL) {
         let fm = FileManager.default
         let plistUrl = destination.appendingPathComponent(".lc_deb_redirects.plist")

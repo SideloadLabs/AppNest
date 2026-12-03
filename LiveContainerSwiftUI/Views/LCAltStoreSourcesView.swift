@@ -196,14 +196,8 @@ final class AltStoreSourcesViewModel: ObservableObject {
     }
     
     func refreshAllSources() async {
-        // Do not guard on sources.isEmpty — the updates tab calls this on appear
-        // and sources may still be loading from UserDefaults at that point.
-        // An empty loop is harmless.
-        // Guard against overlapping calls: init(), onAppear, onChange(sources.count),
-        // and the manual refresh button can all fire close together, and without
-        // this an in-flight refresh's completion could flip isRefreshingAll back
-        // to false while a second, newer refresh is still running underneath it —
-        // making the button appear to silently "not work".
+        // Do not guard on sources.isEmpty — the updates tab calls this on appear and
+        // sources may still be loading from UserDefaults at that point.
         guard !isRefreshingAll else { return }
         isRefreshingAll = true
         for url in sources.map({ $0.url }) {
@@ -506,9 +500,8 @@ struct LCSourcesView: View {
     @State private var isManagingSources = false
     
     @EnvironmentObject private var sharedModel : SharedModel
-    // Use the shared instance (not a locally-owned @StateObject) so the Sources
-    // tab stays in sync with the Updates tab and App List, which both read
-    // sources/updates from sharedModel.sourcesViewModel directly.
+    // Use the shared instance (not a locally-owned @StateObject) so the Sources tab stays in sync with the
+    // Updates tab and App List, which both read sources/updates from sharedModel.sourcesViewModel
     private var viewModel: AltStoreSourcesViewModel { sharedModel.sourcesViewModel }
     
     @State private var isViewAppeared = false

@@ -1,11 +1,5 @@
-//
-//  DeviceSpoofing.m
-//  LiveContainer
-//
-//  Ghost-parity device spoofing core.
-//  This file intentionally keeps a compatibility API surface while
-//  implementing a minimal, deterministic spoofing model.
-//
+//  DeviceSpoofing.m LiveContainer  Ghost-parity device spoofing core. This file intentionally keeps a
+// compatibility API surface while implementing a minimal, deterministic spoofing model.
 
 #import "DeviceSpoofing.h"
 
@@ -351,12 +345,8 @@ const LCDeviceProfile kDeviceProfileiPhone13Pro = {
 
 #pragma mark - Global State
 	
-// Thread-safety model:
-// - Hooks run on arbitrary threads.
-// - Configuration is applied in an explicit bootstrap window
-//   (LCDeviceSpoofingBeginConfiguration/LCDeviceSpoofingEndConfiguration).
-// - Setters are no-ops outside that window to avoid unsynchronized
-//   global-object mutation while hooked code is executing.
+// Thread-safety model: - Hooks run on arbitrary threads. - Configuration is applied in an explicit
+// bootstrap window (LCDeviceSpoofingBeginConfiguration/LCDeviceSpoofingEndConfiguration).
 
 static _Atomic BOOL g_deviceSpoofingEnabled = NO;
 static _Atomic BOOL g_deviceSpoofingConfigLocked = NO;

@@ -107,7 +107,6 @@ static PiPManager* sharedInstance = nil;
 }
 
 
-//⭐️⭐️⭐️
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     [MultitaskDockManager.shared refreshMenu];
 }
@@ -115,7 +114,6 @@ static PiPManager* sharedInstance = nil;
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     [self.displayingDecoratedVC unminimizeWindowPiP];
 }
-//⭐️⭐️⭐️
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     [MultitaskDockManager.shared refreshMenu];
     [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];

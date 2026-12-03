@@ -1,9 +1,5 @@
-//
-//  Network+GuestHooks.h
-//  LiveContainer
-//
-//  Legacy proxy hooks (retired)
-//
+//  Network+GuestHooks.h LiveContainer
+// Legacy proxy hooks (retired)
 
 #import <Foundation/Foundation.h>
 

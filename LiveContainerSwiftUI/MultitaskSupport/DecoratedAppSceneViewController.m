@@ -81,7 +81,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     return windowScene ? windowScene.interfaceOrientation : UIInterfaceOrientationPortrait;
 }
 
-//⭐️⭐️⭐️
 @implementation DecoratedAppSceneViewController
 @synthesize mainStackView = _mainStackView;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
@@ -184,10 +183,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         self.navigationItem.rightBarButtonItems = barButtonItems;
     }
 
-    // setupDecoratedView ran updateVerticalConstraints further up, back when titleBarButtonItem
-    // was still nil, so an app launching straight into maximized overlay mode would come up with
-    // no name on the bar at all until something else forced a rebuild. Put it on now. This touches
-    // the side opposite the traffic lights, so it won't disturb what we just set above.
+    // setupDecoratedView ran updateVerticalConstraints further up, back when titleBarButtonItem was still nil, so
+    // an app launching straight into maximized overlay mode would come up with no name on the bar
     if(self.navBarIsOverlay) {
         self.navigationItem.title = nil;
         [self.navigationItem setTitleMenuProvider:nil];
@@ -331,7 +328,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 
 
 
-//⭐️⭐️⭐️
 
 // Stolen from UIKitester
 - (UIView *)scaleSliderViewWithTitle:(NSString *)title min:(CGFloat)minValue max:(CGFloat)maxValue value:(CGFloat)initialValue stepInterval:(CGFloat)step {
@@ -430,7 +426,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         self.view.alpha = 1;
     } completion:nil];
 }
-//⭐️⭐️⭐️
 - (void)maximizeWindow {
     
     if (self.isMaximized) {
@@ -439,9 +434,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
         CGRect newFrame = CGRectMake(self.originalFrame.origin.x * maxFrame.size.width, self.originalFrame.origin.y * maxFrame.size.height, self.originalFrame.size.width, self.originalFrame.size.height);
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            // Clear isMaximized here rather than in the completion so the rebuild below sees it.
-            // Overlay mode only applies while maximized, so this is what moves the bar back into
-            // the stack view.
+            // Clear isMaximized here rather than in the completion so the rebuild below sees it. Overlay mode
+            // only applies while maximized, so this is what moves the bar back into the stack view.
             self.isMaximized = NO;
             [self updateVerticalConstraints];
             self.view.frame = newFrame;
@@ -477,7 +471,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         }];
     }
 }
-//⭐️⭐️⭐️
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
@@ -510,7 +503,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         [self updateVerticalConstraints];
     }
 }
-//⭐️⭐️⭐️Force Landscape Mode + multitask mode
+// Force Landscape Mode + multitask mode
 - (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
         if(error) {
@@ -588,7 +581,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     if (!self.navigationBar) return;
     [self findAndAdjustButtonBarStackView:self.navigationBar withSpacing:spacing rightMargin:margin];
 }
-//⭐️⭐️⭐️
 - (void)findAndAdjustButtonBarStackView:(UIView *)view withSpacing:(CGFloat)spacing rightMargin:(CGFloat)margin {
     for (UIView *subview in view.subviews) {
         if ([subview isKindOfClass:NSClassFromString(@"_UIButtonBarStackView")]) {
@@ -618,7 +610,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     }
 }
 
-//⭐️⭐️⭐️
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if ([keyPath isEqualToString:@"LCMultitaskToolbarMode"]) {
         id newValue = change[NSKeyValueChangeNewKey];
@@ -671,9 +662,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     [UIView animateWithDuration:0.3 animations:^{
         if([keyPath isEqualToString:@"LCMultitaskBottomWindowBar"]) {
             BOOL bottomWindowBar = [change[NSKeyValueChangeNewKey] boolValue];
-            // Swap the two sides rather than clearing one of them. In overlay mode the side
-            // opposite the traffic lights is holding the title item, and nilling it out here
-            // would throw the title away.
+            // Swap the two sides rather than clearing one of them. In overlay mode the side opposite the traffic
+            // lights is holding the title item, and nilling it out here would throw the title away.
             NSArray *previousLeft = self.navigationItem.leftBarButtonItems;
             self.navigationItem.leftBarButtonItems = self.navigationItem.rightBarButtonItems;
             self.navigationItem.rightBarButtonItems = previousLeft;
@@ -711,7 +701,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     self.view.center = CGPointMake(self.view.center.x + point.x, self.view.center.y + point.y);
     [self updateOriginalFrame];
 }
-//⭐️⭐️⭐️Force Landscape Mode + multitask mode
+// Force Landscape Mode + multitask mode
 - (void)resizeWindow:(UIPanGestureRecognizer*)sender {
     if(_isMaximized) return;
     CGPoint point = [sender translationInView:self.view];
@@ -732,13 +722,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     CGFloat viewW = self.view.frame.size.width / self.scaleRatio;
     CGFloat viewH = (self.view.frame.size.height - self.navigationBar.frame.size.height) / self.scaleRatio;
 
-    // This call site was tagged as a Force Landscape Mode spot but never actually
-    // applied the crop — it always set contentView to the full uncropped
-    // rect, so every tick of a live drag-resize flashed uncropped content
-    // until the next unrelated layout pass happened to call
-    // -viewWillLayoutSubviews and correct it. Route through the same shared
-    // helper as every other call site so dragging the resize handle can't
-    // desync from windowed/maximized/initial-launch behavior again.
+    // This call site was tagged as a Force Landscape Mode spot but never actually applied the crop — it always
+    // set contentView to the full uncropped rect, so every tick of a live drag-resize flashed
     if (LCForceLandscapeModeEnabled(self.appSceneVC.bundleId)) {
         _appSceneVC.contentView.autoresizingMask = UIViewAutoresizingNone;
         _appSceneVC.contentView.frame = LCLandscapeLetterboxedRect(CGRectMake(0, 0, viewW, viewH));
@@ -770,9 +755,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 }
 
 - (void)animateNavigationBarHidden:(BOOL)hidden bottomBar:(BOOL)bottomBar {
-    // Slide the bar with its safe area edge constraint instead of a transform. An interrupted
-    // transform animation leaves stale state sitting on the view, and going through layout keeps
-    // the change scoped to the bar, so appSceneVC.view next to it doesn't get pushed around.
+    // Slide the bar with its safe area edge constraint instead of a transform. An interrupted transform animation
+    // leaves stale state sitting on the view, and going through layout keeps the change scoped to
     if(!self.navigationBarEdgeConstraint) {
         self.navigationBar.alpha = hidden ? 0 : 1;
         self.navigationBar.hidden = hidden;
@@ -803,10 +787,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     BOOL hideWindowBar = (toolbarMode == 2) || (!overlayMode && forceHideInMaximized);
     BOOL wasOverlay = self.navBarIsOverlay;
 
-    // Collapsing or expanding the dock in overlay mode doesn't change any of the bar's
-    // constraints or its items. All that changes is whether the bar is visible. If we tear the
-    // constraints down and rebuild them anyway, the embedded scene gets a new frame for one
-    // layout pass and the app visibly zooms. Slide the bar instead and leave the rest alone.
+    // Collapsing or expanding the dock in overlay mode doesn't
+    // change any of the bar's constraints or its items.
     BOOL configChanged = !self.hasBuiltConstraints
                       || (wasOverlay != overlayMode)
                       || (self.lastConstraintBottomBar != bottomWindowBar)
@@ -828,8 +810,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         if(self.isMaximized) {
             if(self.isAppTerminated) {
                 // the guest scene is already torn down by the time appSceneVCAppDidExit: runs, so
-                // -[AppSceneViewController updateSettingsWithBlock:] may drop the block and our frame
-                // would stay in the bar-less fullscreen geometry, putting the bar under the status bar
+                // -[AppSceneViewController updateSettingsWithBlock:] may drop the block and our frame would stay in the
                 [self updateMaximizedFrameWithSettings:[UIMutableApplicationSceneSettings new]];
             } else {
                 self.appSceneVC.shouldSkipDebounceOnce = YES;
@@ -927,15 +908,11 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 
 
 
-//⭐️⭐️⭐️
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
     NSInteger toolbarMode = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskToolbarMode"];
     BOOL overlayEnabled = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskOverlayMode"];
-    // Work out the overlay state from the pref and _isMaximized rather than reading
-    // navBarIsOverlay. setupDecoratedView calls updateMaximizedFrameWithSettings before
-    // updateVerticalConstraints has had a chance to set that property, so it would still be NO
-    // here and we'd inset self.view.frame when we shouldn't. That leaves gaps around the app
-    // until something triggers the next scene push.
+    // Work out the overlay state from the pref and
+    // _isMaximized rather than reading navBarIsOverlay.
     BOOL overlayMode = overlayEnabled && _isMaximized && toolbarMode != 2;
 
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
@@ -997,7 +974,6 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, [self updateMaximizedSafeAreaWithSettings:settings]);
     self.view.frame = maxFrame;
 }
-//⭐️⭐️⭐️
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;

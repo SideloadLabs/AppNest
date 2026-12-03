@@ -165,15 +165,8 @@ struct AppSigningProgressBar: View {
     }
 }
 
-// Split into two views, each always present as its own ToolbarItem (see call
-// site), rather than one view whose *number* of children varies (1 in
-// multiselect, 1 or 2 otherwise depending on platform/state). Keeping the
-// item count constant and branching only on each item's own internal content
-// is the same pattern that fixed analogous toolbar flakiness in the Updates
-// tab — varying how many children a single ToolbarItemGroup's content
-// produces from one render to the next is apparently still enough to make
-// SwiftUI's toolbar reconciliation drop content on iPad, even when each
-// individual branch's view type is otherwise stable.
+// Split into two views, each always present as its own ToolbarItem (see call site), rather than one
+// view whose *number* of children varies (1 in multiselect, 1 or 2 otherwise depending on
 private struct AppListSearchToolbarButton: View {
     let show: Bool
     @Binding var isSearchPresented: Bool
@@ -202,25 +195,14 @@ private struct AppListSecondaryToolbarButton: View {
     let onOpenSideStore: () -> Void
     let onHelp: () -> Void
 
-    // Self-contained rather than plumbed up as a parent-owned Binding —
-    // this button never needs to be told to show its own dialog from
-    // outside, so there's no reason to make the parent view own this state.
+    // Self-contained rather than plumbed up as a parent-owned Binding — this button never needs to be told to
+    // show its own dialog from outside, so there's no reason to make the parent view own this state.
     @State private var showOptions = false
 
     var body: some View {
         if isMultiSelectMode {
-            // Pressable before selecting anything, same as Trash/Lock — but
-            // unlike those, this doesn't arm/change any selection mode
-            // first. It just applies to whatever's currently selected,
-            // silently doing nothing if that's empty (the functions below
-            // already guard on an empty selection).
-            //
-            // A plain Button + .confirmationDialog here (not a Menu) —
-            // mirrors the same pattern the Trash button above already uses
-            // successfully for its own delete confirmation. A Menu embedded
-            // directly as toolbar content was what made this slot vanish
-            // after being dismissed, even just from opening it and tapping
-            // outside without picking either option.
+            // Pressable before selecting anything, same as Trash/Lock — but unlike
+            // those, this doesn't arm/change any selection mode first.
             Button {
                 showOptions = true
             } label: {
@@ -317,11 +299,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     private var downloadHelper: DownloadHelper { sharedModel.downloadHelper }
 
     
-    // Multi-select: apps are selected once (freely, regardless of which action
-    // you intend), then Delete or Lock/Hide act directly on that selection.
-    // The one exception is the "delete data" toggle: it stays disabled until
-    // the trash button has been pressed once to arm delete intent, so it can't
-    // be flipped while e.g. only intending to lock/hide.
+    // Multi-select: apps are selected once (freely, regardless of which action you
+    // intend), then Delete or Lock/Hide act directly on that selection.
     @State private var isMultiSelectMode = false
     @State private var selectedAppsForDeletion: Set<LCAppModel> = []
     @State private var isDeleting = false
@@ -492,12 +471,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             appList(apps: filteredHiddenApps, hidden: !sharedModel.isHiddenAppUnlocked, gridID: "hiddenApps")
                             .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
                             .onTapGesture {
-                                // Previously this was suppressed any time isMultiSelectMode was
-                                // true, which meant if hidden apps weren't unlocked yet when you
-                                // entered multiselect, there was no way to reveal them at all —
-                                // you'd have to exit, authenticate, then re-enter. Only suppress
-                                // it once already unlocked, so it doesn't fight with tapping rows
-                                // to select them, but always allow the initial reveal.
+                                // Previously this was suppressed any time isMultiSelectMode was true, which meant if hidden apps weren't
+                                // unlocked yet when you entered multiselect, there was no way to reveal them at all — you'd have
                                 if !sharedModel.isHiddenAppUnlocked || !isMultiSelectMode {
                                     Task { await authenticateUser() }
                                 }
@@ -538,16 +513,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             
             .navigationTitle("lc.appList.myApps".loc)
             .toolbar {
-                // Leading: search / spinner / SideStore / Help — the second
-                // slot swaps to bulk ignore/unignore updates during
-                // multiselect, in the same place the SideStore button (or
-                // spinner/Help, whichever would show) normally occupies.
-                //
-                // Two separate, always-present ToolbarItems (never a single
-                // item whose branch produces a varying number of children)
-                // — see AppListSearchToolbarButton/AppListSecondaryToolbarButton
-                // above for why that's what actually fixed this slot
-                // intermittently vanishing on iPad.
+                // Leading: search / spinner / SideStore / Help — the second slot swaps to bulk ignore/unignore updates during
+                // multiselect, in the same place the SideStore button (or spinner/Help, whichever would show)
                 ToolbarItem(placement: .topBarLeading) {
                     AppListSearchToolbarButton(
                         show: !isMultiSelectMode && SharedModel.isPhone,
@@ -581,11 +548,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                         .disabled(isDeleting || !isDeleteArmed)
 
-                        // Trash: first press arms delete intent (enables the data
-                        // toggle above); second press with apps selected confirms;
-                        // second press with nothing selected disarms again. Can't
-                        // be armed while Lock/Hide is armed — the two are mutually
-                        // exclusive so you can't multi-lock and multi-delete at once.
+                        // Trash: first press arms delete intent (enables the data toggle above); second press with
+                        // apps selected confirms; second press with nothing selected disarms again.
                         Button {
                             withAnimation {
                                 if !isDeleteArmed {
@@ -618,7 +582,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
                         // Lock & Hide / Unlock & Unhide: same arm-then-act pattern as
                         // Trash, so it's pressable before selecting anything too.
-                        // Can't be armed while delete is armed (mutually exclusive).
                         Button {
                             withAnimation {
                                 if !isLockArmed {
@@ -1136,11 +1099,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             throw "lc.appList.infoPlistCannotReadError".loc
         }
 
-        // ── Update validation ─────────────────────────────────────────────────
-        // If this install was triggered from the Updates tab (wasUpdate == true),
-        // verify the extracted IPA's bundle ID matches an installed app. If it does
-        // NOT match, the user is downloading a fresh app (not an update). We cancel
-        // the install and surface an alert directing them to the Apps tab.
+        // ── Update validation ───────────────────────────────────────────────── If this install was triggered
+        // from the Updates tab (wasUpdate == true), verify the extracted IPA's bundle ID matches an
         if wasUpdate, let downloadedBundleId = newAppInfo.bundleIdentifier() {
             let allApps = sharedModel.apps + sharedModel.hiddenApps
             if let reason = LCUpdatesValidator.validateIfMarkedAsUpdate(
@@ -1189,8 +1149,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
             // When this is an update (triggered from the Updates tab), automatically
             // replace the first matching installed app without showing the dialog.
-            // This mirrors how a normal app-store update works — the user already
-            // confirmed the update by tapping "Update" on the Updates tab.
             if wasUpdate, let existingApp = sameBundleIdApp.first {
                 let replaceOption = AppReplaceOption(
                     isReplace: true,
@@ -1415,10 +1373,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             return
         }
         
-        // Don't set installprogressVisible yet — the download phase shows progress
-        // via the persistent DownloadTrayView overlay. installprogressVisible (the nav bar
-        // spinner + progress bar) only activates during the install/sign phase inside
-        // installIpaFile. This way the tray is visible during download.
+        // Don't set installprogressVisible yet — the download phase shows
+        // progress via the persistent DownloadTrayView overlay.
         defer {
             self.installprogressVisible = false
         }
@@ -1501,9 +1457,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 .appendingPathComponent(UUID().uuidString)
                 .appendingPathExtension(ext)
 
-            // Build a display name for the tray.
-            // If a caller pre-set _pendingLegacyName (e.g. sources view set appName,
-            // updates view set displayName), consume it; otherwise derive from URL.
+            // Build a display name for the tray. If a caller
+            // pre-set _pendingLegacyName (e.g.
             let presetName = downloadHelper._pendingLegacyName
             let rawName    = installUrl.lastPathComponent
             let displayName = !presetName.isEmpty ? presetName
@@ -1697,7 +1652,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         let targetDataUUID = container ?? appFound.appInfo.dataUUID ?? ""
 
 
-        //⭐️⭐️⭐️switch mode
+        // switch mode
     if launchInMultitaskMode {
         do {
             try await appFound.runApp(multitask: nil, containerFolderName: container, urlStr: openURL, forceJIT: forceJIT)
