@@ -256,6 +256,7 @@ private struct AppListSecondaryToolbarButton: View {
 }
 
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State var didAppear = false
     // ipa choosing stuff
     @State var choosingIPA = false
@@ -2043,7 +2044,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
             .onDrop(of: [.text], delegate: LCGridDropDelegate(apps: apps, appFrames: appFrames, draggingApp: $draggingApp, dragCleanupID: $dragCleanupID, sortManager: sharedAppSortManager))
         } else {
-            VStack(spacing: 8) {
+            // One column on iPhone; adaptive multi-column grid at regular width (iPad).
+            LazyVGrid(columns: horizontalSizeClass == .regular ? [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)] : [GridItem(.flexible())], spacing: 8) {
                 ForEach(apps, id: \.self) { app in
                     if hidden {
                         LCAppSkeletonBanner()

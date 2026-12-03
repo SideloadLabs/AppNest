@@ -73,6 +73,15 @@ struct LCTabView: View {
                         }
                         .tag(LCTabIdentifier.settings)
                 }
+                // Full iPad UI: on iPad (iOS 18+) tabs live in a sidebar next to the content instead of a
+                // floating bottom bar. iPhone keeps the bottom tab bar.
+                .apply {
+                    if #available(iOS 18.0, *), UIDevice.current.model.hasPrefix("iPad") {
+                        $0.tabViewStyle(.sidebarAdaptable)
+                    } else {
+                        $0
+                    }
+                }
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)

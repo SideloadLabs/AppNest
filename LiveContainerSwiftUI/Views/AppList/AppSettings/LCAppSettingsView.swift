@@ -2451,7 +2451,7 @@ struct LCAppSettingsView: View {
             } header: {
                 Text("Device Mode")
             } footer: {
-               Text("For portrait-only apps: runs at a smaller, portrait-shaped size with black borders on the sides instead of filling the whole landscape screen.")
+               Text("For portrait-only apps: runs at a smaller, portrait-shaped size with black borders on the sides.")
             }
 
             if #available(iOS 16.0, *) {

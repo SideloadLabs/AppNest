@@ -1457,12 +1457,133 @@ static void hook_SSL_CTX_set_custom_verify(void *ctx, int mode, int (*callback)(
 
 // MARK : Signal Handlers
 
+// ---- Crash diagnostics ------------------------------------------------------------------------
+// Guest tweaks (e.g. iGameGod) install their own fatal-signal handler that prints a bare "Exception!" and
+// then dies, so no .ips report is produced and the host log never says what faulted. We keep the guest's
+// handler semantics, but interpose a small LC handler that logs signal / fault address / PC / LR /
+// backtrace (symbolicated with dladdr) to the host log first, then chains to the guest handler.
+#include <signal.h>
+#include <pthread.h>
+#include <ucontext.h>
+#include <stdarg.h>
+
+static struct sigaction gLCGuestSigActions[NSIG];
+static BOOL gLCGuestSigSet[NSIG];
+
+static BOOL LCIsFatalSignal(int sig) {
+    switch (sig) {
+        case SIGSEGV: case SIGBUS: case SIGILL: case SIGABRT: case SIGTRAP: case SIGFPE: case SIGSYS:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static void LCCrashLog(const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        write(STDERR_FILENO, buf, (size_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1));
+    }
+}
+
+static void LCCrashLogAddr(const char *label, uintptr_t addr) {
+    Dl_info info;
+    if (addr && dladdr((void *)addr, &info) && info.dli_fname) {
+        const char *img = strrchr(info.dli_fname, '/');
+        img = img ? img + 1 : info.dli_fname;
+        LCCrashLog("[LC][CRASH]   %-4s 0x%llx  %s+0x%llx  %s+0x%llx\n", label, (unsigned long long)addr,
+                   img, (unsigned long long)(addr - (uintptr_t)info.dli_fbase),
+                   info.dli_sname ? info.dli_sname : "?", info.dli_saddr ? (unsigned long long)(addr - (uintptr_t)info.dli_saddr) : 0ULL);
+    } else {
+        LCCrashLog("[LC][CRASH]   %-4s 0x%llx\n", label, (unsigned long long)addr);
+    }
+}
+
+static void lc_fatal_signal_handler(int sig, siginfo_t *info, void *uctx) {
+    static volatile sig_atomic_t entered = 0;
+    if (entered++ == 0) {
+        LCCrashLog("[LC][CRASH] ===== fatal signal %d (%s) code=%d fault_addr=%p thread=%s =====\n",
+                   sig, strsignal(sig), info ? info->si_code : 0, info ? info->si_addr : NULL,
+                   pthread_main_np() ? "main" : "secondary");
+        ucontext_t *uc = (ucontext_t *)uctx;
+        if (uc && uc->uc_mcontext) {
+            uintptr_t pc = (uintptr_t)__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+            uintptr_t lr = (uintptr_t)__darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
+            uintptr_t fp = (uintptr_t)__darwin_arm_thread_state64_get_fp(uc->uc_mcontext->__ss);
+            LCCrashLogAddr("pc", pc);
+            LCCrashLogAddr("lr", lr);
+            // Frame-pointer walk; stop on anything that is not a plausible, ascending, aligned frame.
+            for (int depth = 0; depth < 24 && fp && (fp & 0xf) == 0; depth++) {
+                uintptr_t *frame = (uintptr_t *)fp;
+                uintptr_t next = frame[0];
+                uintptr_t ret = frame[1];
+                char label[8];
+                snprintf(label, sizeof(label), "#%d", depth);
+                LCCrashLogAddr(label, ret);
+                if (next <= fp) break;
+                fp = next;
+            }
+        }
+        LCCrashLog("[LC][CRASH] ===== end =====\n");
+    }
+    if (sig <= 0 || sig >= NSIG || !gLCGuestSigSet[sig]) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    struct sigaction guest = gLCGuestSigActions[sig];
+    if (guest.sa_flags & SA_SIGINFO) {
+        guest.sa_sigaction(sig, info, uctx);
+    } else if (guest.sa_handler != SIG_DFL && guest.sa_handler != SIG_IGN) {
+        guest.sa_handler(sig);
+    } else {
+        signal(sig, SIG_DFL);
+        raise(sig);
+    }
+}
+
 int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict oact) {
     LC_RESOLVE_ORIG(orig_sigaction, "sigaction");
     if (!orig_sigaction) {
         errno = ENOSYS;
         return -1;
     }
+
+    if (sig > 0 && sig < NSIG && LCIsFatalSignal(sig)) {
+        // Report the guest's own previous handler (never ours), or "none".
+        if (oact) {
+            if (gLCGuestSigSet[sig]) {
+                *oact = gLCGuestSigActions[sig];
+            } else {
+                memset(oact, 0, sizeof(struct sigaction));
+                oact->sa_handler = SIG_DFL;
+            }
+        }
+        if (!act) {
+            return 0;
+        }
+        if (act->sa_handler == SIG_DFL || act->sa_handler == SIG_IGN) {
+            gLCGuestSigSet[sig] = NO;
+            return orig_sigaction(sig, act, NULL);
+        }
+        gLCGuestSigActions[sig] = *act;
+        gLCGuestSigSet[sig] = YES;
+        Dl_info dl;
+        const void *handlerPtr = (act->sa_flags & SA_SIGINFO) ? (const void *)act->sa_sigaction : (const void *)act->sa_handler;
+        NSLog(@"[LC] guest installs handler for signal %d (%s) at %p (%s)", sig, strsignal(sig), handlerPtr,
+              (dladdr(handlerPtr, &dl) && dl.dli_fname) ? strrchr(dl.dli_fname, '/') + 1 : "?");
+        struct sigaction mine;
+        memset(&mine, 0, sizeof(mine));
+        mine.sa_sigaction = lc_fatal_signal_handler;
+        mine.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&mine.sa_mask);
+        return orig_sigaction(sig, &mine, NULL);
+    }
+
     // Call the original function first
     int result = orig_sigaction(sig, act, oact);
 
@@ -1471,8 +1592,6 @@ int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigacti
         // Make it look like no signal handler is installed
         memset(oact, 0, sizeof(struct sigaction));
         oact->sa_handler = SIG_DFL; // Default handler
-
-        // NSLog(@"[LC] 🎭 Hiding signal handler for signal %d", sig);
     }
 
     return result;
@@ -2015,6 +2134,8 @@ static void lc_installDyldCoreHooks(bool hideLiveContainer) {
     rebind_symbols((struct rebinding[1]){
         {"sigaction", (void *)hook_sigaction, (void **)&orig_sigaction},
     }, 1);
+    // Also cover images loaded later (guest binary + injected tweaks), so their fatal-signal handlers get wrapped.
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, sigaction, hook_sigaction, nil);
 }
 
 // MARK: Init / Network
