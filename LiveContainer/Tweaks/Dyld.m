@@ -1464,7 +1464,7 @@ static void hook_SSL_CTX_set_custom_verify(void *ctx, int mode, int (*callback)(
 // backtrace (symbolicated with dladdr) to the host log first, then chains to the guest handler.
 #include <signal.h>
 #include <pthread.h>
-#include <ucontext.h>
+#include <sys/ucontext.h>
 #include <stdarg.h>
 
 static struct sigaction gLCGuestSigActions[NSIG];
