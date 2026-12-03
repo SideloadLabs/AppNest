@@ -532,7 +532,7 @@ struct LCSourcesView: View {
                     emptyStateView
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)], spacing: 12) {
+                        LazyVGrid(columns: lcTwoColumnGrid, spacing: 12) {
                             NavigationLink {
                                 LCSourceDetailView(
                                     items: viewModel.sources,
@@ -957,7 +957,7 @@ private struct LCSourceDetailView: View {
                         }
                         .padding()
                     } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)], spacing: 12) {
+                    LazyVGrid(columns: lcTwoColumnGrid, spacing: 12) {
                         ForEach(filteredApps) { resolved in
                             VStack(alignment: .leading, spacing: 4) {
                                 LCSourceAppBanner(
@@ -1388,3 +1388,8 @@ private struct SourceIconView: View {
             .scaledToFill()
     }
 }
+
+/// At most two cards per row on iPad (they stretch to fill), one on iPhone.
+let lcTwoColumnGrid: [GridItem] = Array(
+    repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+    count: UIDevice.current.userInterfaceIdiom == .pad ? 2 : 1)
