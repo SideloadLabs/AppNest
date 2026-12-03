@@ -531,8 +531,8 @@ struct LCSourcesView: View {
                 if viewModel.sources.isEmpty {
                     emptyStateView
                 } else {
-                    List {
-                        Section {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)], spacing: 12) {
                             NavigationLink {
                                 LCSourceDetailView(
                                     items: viewModel.sources,
@@ -545,50 +545,38 @@ struct LCSourcesView: View {
                                     title: "lc.sources.allRepositories".loc,
                                     subtitle: "lc.sources.allRepositories.subtitle".loc
                                 )
+                                .modifier(LCSourceCardStyle())
                             }
-                        }
-                        
-                        Section {
-                            if filteredSourceItems.isEmpty {
-                                Text("lc.sources.noMatches".loc)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                ForEach(filteredSourceItems, id: \.id) { item in
-                                    NavigationLink {
-                                        LCSourceDetailView(
-                                            items: [item],
-                                            viewModel: viewModel,
-                                            onInstall: install(app:)
-                                        )
-                                    } label: {
-                                        LCSourceCompactRow(item: item)
+                            .buttonStyle(.plain)
+                            ForEach(filteredSourceItems, id: \.id) { item in
+                                NavigationLink {
+                                    LCSourceDetailView(
+                                        items: [item],
+                                        viewModel: viewModel,
+                                        onInstall: install(app:)
+                                    )
+                                } label: {
+                                    LCSourceCompactRow(item: item)
+                                        .modifier(LCSourceCardStyle())
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise") {
+                                        Task { await viewModel.refreshSource(item) }
                                     }
-                                    .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) {
-                                            sourcePendingRemoval = item
-                                        } label: {
-                                            Label("lc.sources.removeSource".loc, systemImage: "trash")
-                                        }
-                                    }
-                                    .contextMenu {
-                                        Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise") {
-                                            Task { await viewModel.refreshSource(item) }
-                                        }
-                                        Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive) {
-                                            sourcePendingRemoval = item
-                                        }
+                                    Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive) {
+                                        sourcePendingRemoval = item
                                     }
                                 }
                             }
-                        } header: {
-                            HStack {
-                                Text("lc.sources.sectionHeader".loc)
-                                Spacer()
-                                Text("\(viewModel.sources.count)")
-                            }
+                        }
+                        .padding()
+                        if filteredSourceItems.isEmpty {
+                            Text("lc.sources.noMatches".loc)
+                                .foregroundStyle(.secondary)
+                                .padding()
                         }
                     }
-                    .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("lc.tabView.sources".loc)
@@ -739,6 +727,16 @@ struct LCSourcesView: View {
 
 /// Single-line row used for every entry in the compact sources list: a rounded icon,
 /// the source's name, and a lightweight status subtitle (app count, loading, or error).
+private struct LCSourceCardStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(UIColor.secondarySystemGroupedBackground)))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
 private struct LCSourceCompactRow: View {
     private let iconURL: URL?
     private let iconSystemImage: String?
