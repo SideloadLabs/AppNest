@@ -1,10 +1,5 @@
-//
-//  LCDownloadView.swift
-//  LiveContainerSwiftUI
-//
-//  Multi-download queue + persistent tray that also hosts the "install IPA" action,
-//  replacing the old toolbar button entirely.
-//
+//  LCDownloadView.swift LiveContainerSwiftUI  Multi-download queue + persistent tray that
+// also hosts the "install IPA" action, replacing the old toolbar button entirely.
 
 import SwiftUI
 import Combine
@@ -45,16 +40,11 @@ public struct DownloadItem: Identifiable {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MARK: - DownloadQueueManager
-//
-// Deliberately has NO @MainActor on the class or its stored properties so that
-// SharedModel (nonisolated init) can instantiate it freely. All @Published
-// mutations are dispatched to the main queue manually, matching the pattern
-// of the original single-item DownloadHelper.
-// ─────────────────────────────────────────────────────────────────────────────
+//  Deliberately has NO @MainActor on the class or its stored properties so
+// that SharedModel (nonisolated init) can instantiate it freely.
 
-// @unchecked Sendable: all @Published mutations are dispatched to DispatchQueue.main,
-// so cross-actor captures are safe. This suppresses Swift 6 Sendable errors on the
-// DispatchQueue.main.async { [weak self] } captures inside the class.
+// @unchecked Sendable: all @Published mutations are dispatched to
+// DispatchQueue.main, so cross-actor captures are safe.
 public final class DownloadQueueManager: ObservableObject, @unchecked Sendable {
 
     @Published public private(set) var items: [DownloadItem] = []
@@ -197,7 +187,6 @@ public final class DownloadQueueManager: ObservableObject, @unchecked Sendable {
             )
             // Use a background queue so the delegate fires off the main thread,
             // giving us time to move the file before URLSession deletes it.
-            // Background configuration keeps the download alive when the device sleeps (upstream 56d61ee).
             let bgConfig = URLSessionConfiguration.background(withIdentifier: "com.livecontainer.download.\(UUID().uuidString)")
             let session = URLSession(configuration: bgConfig, delegate: delegate,
                                      delegateQueue: OperationQueue())

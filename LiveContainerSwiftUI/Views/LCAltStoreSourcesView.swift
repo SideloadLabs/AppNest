@@ -196,14 +196,8 @@ final class AltStoreSourcesViewModel: ObservableObject {
     }
     
     func refreshAllSources() async {
-        // Do not guard on sources.isEmpty — the updates tab calls this on appear
-        // and sources may still be loading from UserDefaults at that point.
-        // An empty loop is harmless.
-        // Guard against overlapping calls: init(), onAppear, onChange(sources.count),
-        // and the manual refresh button can all fire close together, and without
-        // this an in-flight refresh's completion could flip isRefreshingAll back
-        // to false while a second, newer refresh is still running underneath it —
-        // making the button appear to silently "not work".
+        // Do not guard on sources.isEmpty — the updates tab calls this on appear and
+        // sources may still be loading from UserDefaults at that point.
         guard !isRefreshingAll else { return }
         isRefreshingAll = true
         for url in sources.map({ $0.url }) {
@@ -506,9 +500,8 @@ struct LCSourcesView: View {
     @State private var isManagingSources = false
     
     @EnvironmentObject private var sharedModel : SharedModel
-    // Use the shared instance (not a locally-owned @StateObject) so the Sources
-    // tab stays in sync with the Updates tab and App List, which both read
-    // sources/updates from sharedModel.sourcesViewModel directly.
+    // Use the shared instance (not a locally-owned @StateObject) so the Sources tab stays in sync with the
+    // Updates tab and App List, which both read sources/updates from sharedModel.sourcesViewModel
     private var viewModel: AltStoreSourcesViewModel { sharedModel.sourcesViewModel }
     
     @State private var isViewAppeared = false
@@ -538,8 +531,8 @@ struct LCSourcesView: View {
                 if viewModel.sources.isEmpty {
                     emptyStateView
                 } else {
-                    List {
-                        Section {
+                    ScrollView {
+                        LazyVGrid(columns: lcTwoColumnGrid, spacing: 12) {
                             NavigationLink {
                                 LCSourceDetailView(
                                     items: viewModel.sources,
@@ -552,50 +545,38 @@ struct LCSourcesView: View {
                                     title: "lc.sources.allRepositories".loc,
                                     subtitle: "lc.sources.allRepositories.subtitle".loc
                                 )
+                                .modifier(LCSourceCardStyle())
                             }
-                        }
-                        
-                        Section {
-                            if filteredSourceItems.isEmpty {
-                                Text("lc.sources.noMatches".loc)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                ForEach(filteredSourceItems, id: \.id) { item in
-                                    NavigationLink {
-                                        LCSourceDetailView(
-                                            items: [item],
-                                            viewModel: viewModel,
-                                            onInstall: install(app:)
-                                        )
-                                    } label: {
-                                        LCSourceCompactRow(item: item)
+                            .buttonStyle(.plain)
+                            ForEach(filteredSourceItems, id: \.id) { item in
+                                NavigationLink {
+                                    LCSourceDetailView(
+                                        items: [item],
+                                        viewModel: viewModel,
+                                        onInstall: install(app:)
+                                    )
+                                } label: {
+                                    LCSourceCompactRow(item: item)
+                                        .modifier(LCSourceCardStyle())
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise") {
+                                        Task { await viewModel.refreshSource(item) }
                                     }
-                                    .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) {
-                                            sourcePendingRemoval = item
-                                        } label: {
-                                            Label("lc.sources.removeSource".loc, systemImage: "trash")
-                                        }
-                                    }
-                                    .contextMenu {
-                                        Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise") {
-                                            Task { await viewModel.refreshSource(item) }
-                                        }
-                                        Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive) {
-                                            sourcePendingRemoval = item
-                                        }
+                                    Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive) {
+                                        sourcePendingRemoval = item
                                     }
                                 }
                             }
-                        } header: {
-                            HStack {
-                                Text("lc.sources.sectionHeader".loc)
-                                Spacer()
-                                Text("\(viewModel.sources.count)")
-                            }
+                        }
+                        .padding()
+                        if filteredSourceItems.isEmpty {
+                            Text("lc.sources.noMatches".loc)
+                                .foregroundStyle(.secondary)
+                                .padding()
                         }
                     }
-                    .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("lc.tabView.sources".loc)
@@ -746,6 +727,16 @@ struct LCSourcesView: View {
 
 /// Single-line row used for every entry in the compact sources list: a rounded icon,
 /// the source's name, and a lightweight status subtitle (app count, loading, or error).
+private struct LCSourceCardStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(UIColor.secondarySystemGroupedBackground)))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
 private struct LCSourceCompactRow: View {
     private let iconURL: URL?
     private let iconSystemImage: String?
@@ -834,6 +825,9 @@ private struct LCSourceCompactRow: View {
 /// Pushed screen showing the apps for either a single source or, when `items` contains every
 /// source, the combined "All Repositories" view. Replaces the old inline expand-in-place list.
 private struct LCSourceDetailView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) private var appGridShowLabels = false
     let items: [AltStoreSourcesViewModel.SourceItem]
     @ObservedObject var viewModel: AltStoreSourcesViewModel
     let onInstall: (AltStoreSourceApp) -> Void
@@ -947,7 +941,23 @@ private struct LCSourceDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding([.horizontal, .top])
                     }
-                    LazyVStack(spacing: 12) {
+                    if interfaceStyle == .grid {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: appGridShowLabels ? 90 : 92), spacing: appGridShowLabels ? 20 : 18)], spacing: appGridShowLabels ? 32 : 22) {
+                            ForEach(filteredApps) { resolved in
+                                LCStoreGridTile(title: resolved.app.name, showLabels: appGridShowLabels) {
+                                    if installedAppAction == "run", let inst = installedApp(forBundleIdentifier: resolved.app.bundleIdentifier) {
+                                        runInstalledApp(inst)
+                                    } else {
+                                        onInstall(resolved.app)
+                                    }
+                                } icon: {
+                                    SourceIconView(url: resolved.app.iconURL)
+                                }
+                            }
+                        }
+                        .padding()
+                    } else {
+                    LazyVGrid(columns: lcTwoColumnGrid, spacing: 12) {
                         ForEach(filteredApps) { resolved in
                             VStack(alignment: .leading, spacing: 4) {
                                 LCSourceAppBanner(
@@ -968,6 +978,7 @@ private struct LCSourceDetailView: View {
                         }
                     }
                     .padding()
+                    }
                 }
             }
         }
@@ -975,6 +986,7 @@ private struct LCSourceDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: Text("lc.sources.searchApps".loc))
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { LCInterfaceStyleToggle() }
             ToolbarItem(placement: .topBarTrailing) {
                 if isAnyLoading {
                     ProgressView()
@@ -1125,7 +1137,7 @@ private struct ManageSourcesSheet: View {
                 }
             }
         }
-        .confirmationDialog(
+        .alert(
             "lc.sources.removeConfirmation.title".loc,
             isPresented: Binding<Bool>(
                 get: { sourcePendingRemoval != nil },
@@ -1305,6 +1317,49 @@ private struct LCSourceAppBanner: View {
     }
 }
 
+/// Grid tile matching the Apps tab grid (icon, optional label, tap action).
+struct LCStoreGridTile<Icon: View>: View {
+    let title: String
+    let showLabels: Bool
+    var badge: String? = nil
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                icon()
+                    .frame(width: showLabels ? 72 : 84, height: showLabels ? 72 : 84)
+                    .clipShape(RoundedRectangle(cornerRadius: (showLabels ? 72 : 84) * 0.2667))
+                    .overlay(alignment: .topTrailing) {
+                        if let badge {
+                            Text(badge).font(.system(size: 10, weight: .bold)).foregroundColor(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.accentColor)).offset(x: 6, y: -6)
+                        }
+                    }
+                if showLabels {
+                    Text(title).font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.center)
+                        .foregroundColor(.primary).frame(width: 90, height: 34, alignment: .top)
+                }
+            }
+            .frame(width: showLabels ? 90 : 92, height: showLabels ? 112 : 92, alignment: .top)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Toolbar button toggling the shared Apps list/grid style.
+struct LCInterfaceStyleToggle: View {
+    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var style: LCAppListInterfaceStyle = .list
+    var body: some View {
+        Button {
+            style = style == .grid ? .list : .grid
+        } label: {
+            Image(systemName: style == .grid ? "list.bullet" : "square.grid.2x2")
+        }
+    }
+}
+
 private struct SourceIconView: View {
     let url: URL?
     
@@ -1333,3 +1388,8 @@ private struct SourceIconView: View {
             .scaledToFill()
     }
 }
+
+/// At most two cards per row on iPad (they stretch to fill), one on iPhone.
+let lcTwoColumnGrid: [GridItem] = Array(
+    repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+    count: UIDevice.current.userInterfaceIdiom == .pad ? 2 : 1)

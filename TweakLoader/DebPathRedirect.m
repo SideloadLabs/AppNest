@@ -4,21 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Redirect table: each entry maps an absolute path prefix a deb-imported tweak's
-// compiled-in strings might reference (e.g. "/Library/Application Support/Foo.bundle"
-// or "/var/jb/Library/Frameworks/Foo.framework") to where DebImporter.swift actually
-// put that resource inside the tweak folder it was imported into. Path keys start with
-// "/"; entries prefixed "id:" instead map a bundle's own CFBundleIdentifier to its path,
-// for tweaks that look their bundle up by identifier rather than by path.
-//
-// This is a separate mechanism from TweakLoader.m's own gCurrentTweakResourcePath /
-// redirectTweakResourcePath: that one rewrites lookups made *after* a bundle/path is
-// already resolved, relative to wherever the requesting dylib itself sits, which works
-// for tweaks whose resources sit flat alongside the dylib. A deb payload mirrors its
-// original (possibly deeply nested) directory tree instead, so this table -- built once
-// at import time from every resource's *original* absolute path -- is what makes that
-// tree's absolute-path references resolve, independent of where the referencing dylib
-// happens to live inside it.
+// Redirect table: each entry maps an absolute path prefix a deb-
+// imported tweak's compiled-in strings might reference (e.g.
 typedef struct {
     char *from;
     size_t fromLen;
@@ -30,12 +17,8 @@ static NSUInteger sRedirectCount = 0;
 static LCDebRedirect *sIdentifierRedirects = NULL;
 static NSUInteger sIdentifierRedirectCount = 0;
 
-// Values in the plist are stored relative to baseFolder (the tweak-folder root the plist
-// itself lives in), not as absolute paths -- that root can move (AppNest reinstalled with
-// a new sandbox container UUID, or the tweak folder relocated by "convert to shared"), so
-// the absolute destination is reconstructed fresh against whichever root is current at
-// each launch instead of being baked in at import time. See DebImporter.swift for the
-// write side of this.
+// Values in the plist are stored relative to baseFolder (the tweak-folder root the plist itself lives in),
+// not as absolute paths -- that root can move (AppNest reinstalled with a new sandbox container
 static void loadRedirectsFromPlist(NSString *plistPath, NSString *baseFolder, NSMutableDictionary<NSString *, NSString *> *merged) {
     NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:plistPath];
     if (![dict isKindOfClass:NSDictionary.class]) return;
@@ -72,15 +55,8 @@ static const char *lookupIdentifierRedirect(const char *identifier) {
     return NULL;
 }
 
-// NSBundle/CFBundle and NSFileManager do their actual filesystem work (stat/open) from
-// inside CoreFoundation/Foundation, which live in the dyld shared cache -- calls a shared
-// cache image makes to another shared cache image aren't interposable by rebinding a plain
-// C symbol like open()/stat(), since the cache uses direct, pre-bound stubs for those
-// intra-cache calls. Objective-C method dispatch isn't affected by that: it always goes
-// through the class's method list, so swizzling the handful of NSBundle/NSFileManager
-// entry points a tweak's own (non-cache) code calls into is what actually reaches these
-// calls, the same way TweakLoader.m's own NSBundle/NSFileManager hooks work elsewhere in
-// this file.
+// NSBundle/CFBundle and NSFileManager do their actual filesystem work (stat/open) from inside
+// CoreFoundation/Foundation, which live in the dyld shared cache -- calls a shared cache image makes to
 static NSString *lc_debRewritePath(NSString *path) {
     if (!path) return path;
     const char *original = path.fileSystemRepresentation;

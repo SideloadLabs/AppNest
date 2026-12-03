@@ -227,7 +227,7 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     
     return self;
 }
-//⭐️⭐️⭐️Force Landscape Mode + multitask mode
+// Force Landscape Mode + multitask mode
 - (BOOL)usesHostingControllerAPI {
     return self.hostingController != nil;
 }
@@ -255,9 +255,7 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         settings.interfaceOrientation = LCInterfaceOrientationForView(strongSelf.view);
         {
             // Scene frame always starts at (0,0). Centering is done by contentView.frame
-            // in viewWillLayoutSubviews / DecoratedAppSceneViewController. The scene's
-            // own coordinate space does not need an offset — that would shift the guest
-            // app's coordinate system rather than centering the visual.
+            // in viewWillLayoutSubviews / DecoratedAppSceneViewController.
             CGFloat vW = strongSelf.view.frame.size.width;
             CGFloat vH = strongSelf.view.frame.size.height;
             CGFloat fW = vW, fH = vH;
@@ -310,19 +308,8 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         }];
         
         /// Fix keyboard focus by setting up event deferring extension. Previously we worked around it by changing identifier, but that broke other things
-        //
-        // This used to read _eventDeferringComponent synchronously, right here,
-        // immediately after allocating _UISceneHostingController. Two separate
-        // things could make that come back nil: Apple moved _scenePresenter
-        // (right above this) from a real property (iOS 26) to ivar-only (iOS
-        // 27), and _eventDeferringComponent is read the same "old" way that
-        // just broke for its neighbor -- but scene connection to a hosted
-        // process is also inherently asynchronous (cross-process XPC to
-        // FrontBoard), so this component may simply not exist *yet* at this
-        // exact point in the call stack, regardless of naming. Rather than
-        // assume which of the two is responsible, -lc_setupKeyboardEventDeferringWithRetriesRemaining:
-        // handles both: it tries the KVC fallback, and if still nil, retries
-        // on a short delay instead of giving up after one synchronous check.
+        //  This used to read _eventDeferringComponent synchronously, right here,
+        // immediately after allocating _UISceneHostingController.
         [self lc_setupKeyboardEventDeferringWithRetriesRemaining:20]; // 20 * 50ms = up to ~1s
 
         [self addChildViewController:self.hostingController.sceneViewController];
@@ -371,9 +358,8 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         [weakSelf appTerminationCleanUp];
     }];
 
-    // Size and center contentView immediately so the guest scene renders in the
-    // right place from the very first frame. viewWillLayoutSubviews keeps it
-    // updated whenever the parent view changes size.
+    // Size and center contentView immediately so the guest scene
+    // renders in the right place from the very first frame.
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
@@ -393,19 +379,16 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     [self acquireForegroundAssertionForChildProcesses];
 }
 
-// See the call site's comment above for why this retries instead of checking
-// once. iOS-27-only: pre-27 doesn't need _eventDeferringComponent at all (see
-// the additionalExtensions branch above), so there's nothing to retry there.
+// See the call site's comment above for why this retries instead of checking once. iOS-27-only: pre-27
+// doesn't need _eventDeferringComponent at all (see the additionalExtensions branch above), so
 - (void)lc_setupKeyboardEventDeferringWithRetriesRemaining:(int)retriesRemaining {
     if (@available(iOS 27.0, *)) {} else { return; }
     if (!self.hostingController) return; // torn down already; nothing to do
 
     _UISceneEventDeferringHostComponent *deferringComponent = self.hostingController._eventDeferringComponent;
     if (!deferringComponent) {
-        // _scenePresenter needed valueForKey: instead of a direct property
-        // access because Apple moved it from a real property (iOS 26) to
-        // ivar-only (iOS 27) — same class of change this accessor could have
-        // gone through too.
+        // _scenePresenter needed valueForKey: instead of a direct property access because Apple moved it from a real
+        // property (iOS 26) to ivar-only (iOS 27) — same class of change this accessor could have gone
         deferringComponent = [self.hostingController valueForKey:@"_eventDeferringComponent"];
     }
     if (!deferringComponent) {
@@ -416,10 +399,8 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
             });
             return;
         }
-        // NSAssert here previously would have been a no-op in Release builds
-        // (NS_BLOCK_ASSERTIONS) even on total failure, matching "keyboard
-        // doesn't load" exactly: no crash, no log, every line below just a
-        // silent no-op message-to-nil. Logging explicitly instead.
+        // NSAssert here previously would have been a no-op in Release builds (NS_BLOCK_ASSERTIONS) even on total
+        // failure, matching "keyboard doesn't load" exactly: no crash, no log, every line below just a
         NSLog(@"[AppNest] _UISceneEventDeferringHostComponent stayed nil after ~1s of retrying — keyboard focus setup skipped entirely.");
         return;
     }
@@ -464,7 +445,7 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
         });
     }
 }
-//⭐️⭐️⭐️Force Landscape Mode + multitask mode
+// Force Landscape Mode + multitask mode
 - (void)_performActionsForUIScene:(UIScene *)scene withUpdatedFBSScene:(id)fbsScene settingsDiff:(FBSSceneSettingsDiff *)diff fromSettings:(UIApplicationSceneSettings *)settings transitionContext:(id)context lifecycleActionType:(uint32_t)actionType {
     if(!self.isAppRunning) {
         [self appTerminationCleanUp];
@@ -515,14 +496,8 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
     if (self.contentView) {
         BOOL isiOS26 = NO;
         if(@available(iOS 19.0, *)) { if(@available(iOS 27.0, *)) {} else isiOS26 = YES; }
-        // Keep contentView's horizontal position consistent with Real iPhone
-        // Mode's centered crop (same formula as viewWillLayoutSubviews),
-        // instead of always discarding position to (0,0). This method is
-        // called from many places for unrelated setting changes — always
-        // zeroing origin here meant ANY of those (not just our own resize
-        // handler) could silently overwrite the correctly-centered content
-        // view back to flush-left, which is what made it drift left instead
-        // of staying centered in multitask.
+        // Keep contentView's horizontal position consistent with Real iPhone Mode's centered crop (same
+        // formula as viewWillLayoutSubviews), instead of always discarding position to (0,0).
         CGFloat originX = 0;
         if (LCForceLandscapeModeEnabled(self.bundleId) && self.presenter.presentationView) {
             originX = LCLandscapeLetterboxedRect(self.view.bounds).origin.x;
@@ -537,7 +512,7 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
 
 
 
-//⭐️⭐️⭐️Force Landscape Mode + multitask mode
+// Force Landscape Mode + multitask mode
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
     BOOL forceLandscapeEnabled = LCForceLandscapeModeEnabled(self.bundleId);
@@ -561,7 +536,7 @@ static void LCStrictAutoWipeContainerForDataUUIDIfNeeded(NSString *dataUUID) {
 }
 
 
-//⭐️⭐️⭐️Force Landscape Mode + multitask mode
+// Force Landscape Mode + multitask mode
 - (void)updateFrameWithSettingsBlock:(void (^)(UIMutableApplicationSceneSettings *settings))block {
     __block int currentDebounceToken = self.resizeDebounceToken + 1;
     _resizeDebounceToken = currentDebounceToken;

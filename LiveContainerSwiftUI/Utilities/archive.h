@@ -35,7 +35,6 @@
  * know your application requires version 2.12.108 or later, you can
  * assert that ARCHIVE_VERSION_NUMBER >= 2012108.
  */
-/* Note: Compiler will complain if this does not match archive_entry.h! */
 #define	ARCHIVE_VERSION_NUMBER 3006002
 
 #include <sys/stat.h>
@@ -56,9 +55,7 @@
 # include <inttypes.h>
 #endif
 
-/* Get appropriate definitions of 64-bit integer */
 #if !defined(__LA_INT64_T_DEFINED)
-/* Older code relied on the __LA_INT64_T macro; after 4.0 we'll switch to the typedef exclusively. */
 # if ARCHIVE_VERSION_NUMBER < 4000000
 #define __LA_INT64_T la_int64_t
 # endif
@@ -75,9 +72,7 @@ typedef int64_t la_int64_t;
 # endif
 #endif
 
-/* The la_ssize_t should match the type used in 'struct stat' */
 #if !defined(__LA_SSIZE_T_DEFINED)
-/* Older code relied on the __LA_SSIZE_T macro; after 4.0 we'll switch to the typedef exclusively. */
 # if ARCHIVE_VERSION_NUMBER < 4000000
 #define __LA_SSIZE_T la_ssize_t
 # endif
@@ -96,7 +91,6 @@ typedef ssize_t la_ssize_t;
 # endif
 #endif
 
-/* Large file support for Android */
 #if defined(__LIBARCHIVE_BUILD) && defined(__ANDROID__)
 #include "android_lf.h"
 #endif
@@ -121,7 +115,6 @@ typedef ssize_t la_ssize_t;
 #  endif
 # endif
 #else
-/* Static libraries or non-Windows needs no special declaration. */
 # define __LA_DECL
 #endif
 
@@ -179,7 +172,6 @@ __LA_DECL const char *  archive_bzlib_version(void);
 __LA_DECL const char *  archive_liblz4_version(void);
 __LA_DECL const char *  archive_libzstd_version(void);
 
-/* Declare our basic types. */
 struct archive;
 struct archive_entry;
 
@@ -192,9 +184,7 @@ struct archive_entry;
 #define	ARCHIVE_OK	  0	/* Operation was successful. */
 #define	ARCHIVE_RETRY	(-10)	/* Retry might succeed. */
 #define	ARCHIVE_WARN	(-20)	/* Partial success. */
-/* For example, if write_header "fails", then you can't push data. */
 #define	ARCHIVE_FAILED	(-25)	/* Current operation cannot complete. */
-/* But if write_header is "fatal," then this archive is dead and useless. */
 #define	ARCHIVE_FATAL	(-30)	/* No more operations are possible. */
 
 /*
@@ -204,12 +194,6 @@ struct archive_entry;
  * for reference; as a rule, clients should not need to know the exact
  * platform-dependent error code.
  */
-/* Unrecognized or invalid file format. */
-/* #define	ARCHIVE_ERRNO_FILE_FORMAT */
-/* Illegal usage of the library. */
-/* #define	ARCHIVE_ERRNO_PROGRAMMER_ERROR */
-/* Unknown or unclassified error. */
-/* #define	ARCHIVE_ERRNO_MISC */
 
 /*
  * Callbacks are invoked to automatically read/skip/write/open/close the
@@ -218,7 +202,6 @@ struct archive_entry;
  * library.
  */
 
-/* Returns pointer and size of next block of data from archive. */
 typedef la_ssize_t	archive_read_callback(struct archive *,
 				void *_client_data, const void **_buffer);
 
@@ -237,7 +220,6 @@ typedef la_int64_t	archive_skip_callback(struct archive *,
 typedef la_int64_t	archive_seek_callback(struct archive *,
 	void *_client_data, la_int64_t offset, int whence);
 
-/* Returns size actually written, zero on EOF, -1 on error. */
 typedef la_ssize_t	archive_write_callback(struct archive *,
 				void *_client_data,
 				const void *_buffer, size_t _length);
@@ -466,7 +448,6 @@ __LA_DECL int archive_read_support_format_zip(struct archive *);
  * correctly handle SFX ZIP files or ZIP archives that have been modified
  * in-place. */
 __LA_DECL int archive_read_support_format_zip_streamable(struct archive *);
-/* Reads starting from central directory; requires seekable input. */
 __LA_DECL int archive_read_support_format_zip_seekable(struct archive *);
 
 /* Functions to manually set the format and filters to be used. This is
@@ -480,7 +461,6 @@ __LA_DECL int archive_read_append_filter_program(struct archive *,
 __LA_DECL int archive_read_append_filter_program_signature
 	(struct archive *, const char *, const void * /* match */, size_t);
 
-/* Set various callbacks. */
 __LA_DECL int archive_read_set_open_callback(struct archive *,
 	archive_open_callback *);
 __LA_DECL int archive_read_set_read_callback(struct archive *,
@@ -491,27 +471,19 @@ __LA_DECL int archive_read_set_skip_callback(struct archive *,
 	archive_skip_callback *);
 __LA_DECL int archive_read_set_close_callback(struct archive *,
 	archive_close_callback *);
-/* Callback used to switch between one data object to the next */
 __LA_DECL int archive_read_set_switch_callback(struct archive *,
 	archive_switch_callback *);
 
-/* This sets the first data object. */
 __LA_DECL int archive_read_set_callback_data(struct archive *, void *);
-/* This sets data object at specified index */
 __LA_DECL int archive_read_set_callback_data2(struct archive *, void *,
 	unsigned int);
-/* This adds a data object at the specified index. */
 __LA_DECL int archive_read_add_callback_data(struct archive *, void *,
 	unsigned int);
-/* This appends a data object to the end of list */
 __LA_DECL int archive_read_append_callback_data(struct archive *, void *);
-/* This prepends a data object to the beginning of list */
 __LA_DECL int archive_read_prepend_callback_data(struct archive *, void *);
 
-/* Opening freezes the callbacks. */
 __LA_DECL int archive_read_open1(struct archive *);
 
-/* Convenience wrappers around the above. */
 __LA_DECL int archive_read_open(struct archive *, void *_client_data,
 			 archive_open_callback *, archive_read_callback *,
 			 archive_close_callback *);
@@ -524,7 +496,6 @@ __LA_DECL int archive_read_open2(struct archive *, void *_client_data,
  * canned callbacks suitable for common situations.  The ones that
  * accept a block size handle tape blocking correctly.
  */
-/* Use this if you know the filename.  Note: NULL indicates stdin. */
 __LA_DECL int archive_read_open_filename(struct archive *,
 			 const char *_filename, size_t _block_size);
 /* Use this for reading multivolume files by filenames.
@@ -533,27 +504,19 @@ __LA_DECL int archive_read_open_filenames(struct archive *,
 			 const char **_filenames, size_t _block_size);
 __LA_DECL int archive_read_open_filename_w(struct archive *,
 			 const wchar_t *_filename, size_t _block_size);
-/* archive_read_open_file() is a deprecated synonym for ..._open_filename(). */
 __LA_DECL int archive_read_open_file(struct archive *,
 			 const char *_filename, size_t _block_size) __LA_DEPRECATED;
-/* Read an archive that's stored in memory. */
 __LA_DECL int archive_read_open_memory(struct archive *,
 			 const void * buff, size_t size);
-/* A more involved version that is only used for internal testing. */
 __LA_DECL int archive_read_open_memory2(struct archive *a, const void *buff,
 			 size_t size, size_t read_size);
-/* Read an archive that's already open, using the file descriptor. */
 __LA_DECL int archive_read_open_fd(struct archive *, int _fd,
 			 size_t _block_size);
-/* Read an archive that's already open, using a FILE *. */
-/* Note: DO NOT use this with tape drives. */
 __LA_DECL int archive_read_open_FILE(struct archive *, FILE *_file);
 
-/* Parses and returns next entry header. */
 __LA_DECL int archive_read_next_header(struct archive *,
 			 struct archive_entry **);
 
-/* Parses and returns next entry header using the archive_entry passed in */
 __LA_DECL int archive_read_next_header2(struct archive *,
 			 struct archive_entry *);
 
@@ -589,11 +552,9 @@ __LA_DECL int	archive_read_has_encrypted_entries(struct archive *);
  */
 __LA_DECL int		 archive_read_format_capabilities(struct archive *);
 
-/* Read data from the body of an entry.  Similar to read(2). */
 __LA_DECL la_ssize_t		 archive_read_data(struct archive *,
 					void *, size_t);
 
-/* Seek within the body of an entry.  Similar to lseek(2). */
 __LA_DECL la_int64_t archive_seek_data(struct archive *, la_int64_t, int);
 
 /*
@@ -617,19 +578,15 @@ __LA_DECL int archive_read_data_into_fd(struct archive *, int fd);
 /*
  * Set read options.
  */
-/* Apply option to the format only. */
 __LA_DECL int archive_read_set_format_option(struct archive *_a,
 				const char *m, const char *o,
 				const char *v);
-/* Apply option to the filter only. */
 __LA_DECL int archive_read_set_filter_option(struct archive *_a,
 				const char *m, const char *o,
 				const char *v);
-/* Apply option to both the format and the filter. */
 __LA_DECL int archive_read_set_option(struct archive *_a,
 				const char *m, const char *o,
 				const char *v);
-/* Apply option string to both the format and the filter. */
 __LA_DECL int archive_read_set_options(struct archive *_a,
 				const char *opts);
 
@@ -655,49 +612,25 @@ __LA_DECL int archive_read_set_passphrase_callback(struct archive *,
  *    linked-to file was also extracted within the same session. (TODO)
  */
 
-/* The "flags" argument selects optional behavior, 'OR' the flags you want. */
 
-/* Default: Do not try to set owner/group. */
 #define	ARCHIVE_EXTRACT_OWNER			(0x0001)
-/* Default: Do obey umask, do not restore SUID/SGID/SVTX bits. */
 #define	ARCHIVE_EXTRACT_PERM			(0x0002)
-/* Default: Do not restore mtime/atime. */
 #define	ARCHIVE_EXTRACT_TIME			(0x0004)
-/* Default: Replace existing files. */
 #define	ARCHIVE_EXTRACT_NO_OVERWRITE 		(0x0008)
-/* Default: Try create first, unlink only if create fails with EEXIST. */
 #define	ARCHIVE_EXTRACT_UNLINK			(0x0010)
-/* Default: Do not restore ACLs. */
 #define	ARCHIVE_EXTRACT_ACL			(0x0020)
-/* Default: Do not restore fflags. */
 #define	ARCHIVE_EXTRACT_FFLAGS			(0x0040)
-/* Default: Do not restore xattrs. */
 #define	ARCHIVE_EXTRACT_XATTR 			(0x0080)
-/* Default: Do not try to guard against extracts redirected by symlinks. */
-/* Note: With ARCHIVE_EXTRACT_UNLINK, will remove any intermediate symlink. */
 #define	ARCHIVE_EXTRACT_SECURE_SYMLINKS		(0x0100)
-/* Default: Do not reject entries with '..' as path elements. */
 #define	ARCHIVE_EXTRACT_SECURE_NODOTDOT		(0x0200)
-/* Default: Create parent directories as needed. */
 #define	ARCHIVE_EXTRACT_NO_AUTODIR		(0x0400)
-/* Default: Overwrite files, even if one on disk is newer. */
 #define	ARCHIVE_EXTRACT_NO_OVERWRITE_NEWER	(0x0800)
-/* Detect blocks of 0 and write holes instead. */
 #define	ARCHIVE_EXTRACT_SPARSE			(0x1000)
-/* Default: Do not restore Mac extended metadata. */
-/* This has no effect except on Mac OS. */
 #define	ARCHIVE_EXTRACT_MAC_METADATA		(0x2000)
-/* Default: Use HFS+ compression if it was compressed. */
-/* This has no effect except on Mac OS v10.6 or later. */
 #define	ARCHIVE_EXTRACT_NO_HFS_COMPRESSION	(0x4000)
-/* Default: Do not use HFS+ compression if it was not compressed. */
-/* This has no effect except on Mac OS v10.6 or later. */
 #define	ARCHIVE_EXTRACT_HFS_COMPRESSION_FORCED	(0x8000)
-/* Default: Do not reject entries with absolute paths */
 #define ARCHIVE_EXTRACT_SECURE_NOABSOLUTEPATHS (0x10000)
-/* Default: Do not clear no-change flags when unlinking object */
 #define	ARCHIVE_EXTRACT_CLEAR_NOCHANGE_FFLAGS	(0x20000)
-/* Default: Do not extract atomically (using rename) */
 #define	ARCHIVE_EXTRACT_SAFE_WRITES		(0x40000)
 
 __LA_DECL int archive_read_extract(struct archive *, struct archive_entry *,
@@ -712,13 +645,9 @@ __LA_DECL void	 archive_read_extract_set_progress_callback(struct archive *,
 __LA_DECL void		archive_read_extract_set_skip_file(struct archive *,
 			 la_int64_t, la_int64_t);
 
-/* Close the file and release most resources. */
 __LA_DECL int		 archive_read_close(struct archive *);
-/* Release all resources and destroy the object. */
-/* Note that archive_read_free will call archive_read_close for you. */
 __LA_DECL int		 archive_read_free(struct archive *);
 #if ARCHIVE_VERSION_NUMBER < 4000000
-/* Synonym for archive_read_free() for backwards compatibility. */
 __LA_DECL int		 archive_read_finish(struct archive *) __LA_DEPRECATED;
 #endif
 
@@ -741,7 +670,6 @@ __LA_DECL struct archive	*archive_write_new(void);
 __LA_DECL int archive_write_set_bytes_per_block(struct archive *,
 			 int bytes_per_block);
 __LA_DECL int archive_write_get_bytes_per_block(struct archive *);
-/* XXX This is badly misnamed; suggestions appreciated. XXX */
 __LA_DECL int archive_write_set_bytes_in_last_block(struct archive *,
 			 int bytes_in_last_block);
 __LA_DECL int archive_write_get_bytes_in_last_block(struct archive *);
@@ -770,7 +698,6 @@ __LA_DECL int archive_write_set_compression_xz(struct archive *)
 		__LA_DEPRECATED;
 #endif
 
-/* A convenience function to set the filter based on the code. */
 __LA_DECL int archive_write_add_filter(struct archive *, int filter_code);
 __LA_DECL int archive_write_add_filter_by_name(struct archive *,
 			 const char *name);
@@ -792,11 +719,9 @@ __LA_DECL int archive_write_add_filter_xz(struct archive *);
 __LA_DECL int archive_write_add_filter_zstd(struct archive *);
 
 
-/* A convenience function to set the format based on the code or name. */
 __LA_DECL int archive_write_set_format(struct archive *, int format_code);
 __LA_DECL int archive_write_set_format_by_name(struct archive *,
 			 const char *name);
-/* To minimize link pollution, use one or more of the following. */
 __LA_DECL int archive_write_set_format_7zip(struct archive *);
 __LA_DECL int archive_write_set_format_ar_bsd(struct archive *);
 __LA_DECL int archive_write_set_format_ar_svr4(struct archive *);
@@ -809,7 +734,6 @@ __LA_DECL int archive_write_set_format_gnutar(struct archive *);
 __LA_DECL int archive_write_set_format_iso9660(struct archive *);
 __LA_DECL int archive_write_set_format_mtree(struct archive *);
 __LA_DECL int archive_write_set_format_mtree_classic(struct archive *);
-/* TODO: int archive_write_set_format_old_tar(struct archive *); */
 __LA_DECL int archive_write_set_format_pax(struct archive *);
 __LA_DECL int archive_write_set_format_pax_restricted(struct archive *);
 __LA_DECL int archive_write_set_format_raw(struct archive *);
@@ -824,7 +748,6 @@ __LA_DECL int archive_write_set_format_filter_by_ext(struct archive *a, const ch
 __LA_DECL int archive_write_set_format_filter_by_ext_def(struct archive *a, const char *filename, const char * def_ext);
 __LA_DECL int archive_write_zip_set_compression_deflate(struct archive *);
 __LA_DECL int archive_write_zip_set_compression_store(struct archive *);
-/* Deprecated; use archive_write_open2 instead */
 __LA_DECL int archive_write_open(struct archive *, void *,
 			 archive_open_callback *, archive_write_callback *,
 			 archive_close_callback *);
@@ -835,7 +758,6 @@ __LA_DECL int archive_write_open_fd(struct archive *, int _fd);
 __LA_DECL int archive_write_open_filename(struct archive *, const char *_file);
 __LA_DECL int archive_write_open_filename_w(struct archive *,
 			 const wchar_t *_file);
-/* A deprecated synonym for archive_write_open_filename() */
 __LA_DECL int archive_write_open_file(struct archive *, const char *_file)
 		__LA_DEPRECATED;
 __LA_DECL int archive_write_open_FILE(struct archive *, FILE *);
@@ -853,7 +775,6 @@ __LA_DECL int archive_write_header(struct archive *,
 __LA_DECL la_ssize_t	archive_write_data(struct archive *,
 				const void *, size_t);
 
-/* This interface is currently only available for archive_write_disk handles.  */
 __LA_DECL la_ssize_t	 archive_write_data_block(struct archive *,
 					const void *, size_t, la_int64_t);
 
@@ -867,26 +788,21 @@ __LA_DECL int            archive_write_fail(struct archive *);
  * archive_write_free() will implicitly call archive_write_close(). */
 __LA_DECL int		 archive_write_free(struct archive *);
 #if ARCHIVE_VERSION_NUMBER < 4000000
-/* Synonym for archive_write_free() for backwards compatibility. */
 __LA_DECL int		 archive_write_finish(struct archive *) __LA_DEPRECATED;
 #endif
 
 /*
  * Set write options.
  */
-/* Apply option to the format only. */
 __LA_DECL int archive_write_set_format_option(struct archive *_a,
 				const char *m, const char *o,
 				const char *v);
-/* Apply option to the filter only. */
 __LA_DECL int archive_write_set_filter_option(struct archive *_a,
 				const char *m, const char *o,
 				const char *v);
-/* Apply option to both the format and the filter. */
 __LA_DECL int archive_write_set_option(struct archive *_a,
 				const char *m, const char *o,
 				const char *v);
-/* Apply option string to both the format and the filter. */
 __LA_DECL int archive_write_set_options(struct archive *_a,
 				const char *opts);
 
@@ -914,7 +830,6 @@ __LA_DECL int archive_write_set_passphrase_callback(struct archive *,
  * to pull entries out of an archive and create them on disk.
  */
 __LA_DECL struct archive	*archive_write_disk_new(void);
-/* This file will not be overwritten. */
 __LA_DECL int archive_write_disk_set_skip_file(struct archive *,
 	la_int64_t, la_int64_t);
 /* Set flags to control how the next item gets created.
@@ -963,23 +878,16 @@ __LA_DECL la_int64_t archive_write_disk_uid(struct archive *, const char *, la_i
 __LA_DECL struct archive *archive_read_disk_new(void);
 /* The names for symlink modes here correspond to an old BSD
  * command-line argument convention: -L, -P, -H */
-/* Follow all symlinks. */
 __LA_DECL int archive_read_disk_set_symlink_logical(struct archive *);
-/* Follow no symlinks. */
 __LA_DECL int archive_read_disk_set_symlink_physical(struct archive *);
-/* Follow symlink initially, then not. */
 __LA_DECL int archive_read_disk_set_symlink_hybrid(struct archive *);
-/* TODO: Handle Linux stat32/stat64 ugliness. <sigh> */
 __LA_DECL int archive_read_disk_entry_from_file(struct archive *,
 	struct archive_entry *, int /* fd */, const struct stat *);
-/* Look up gname for gid or uname for uid. */
-/* Default implementations are very, very stupid. */
 __LA_DECL const char *archive_read_disk_gname(struct archive *, la_int64_t);
 __LA_DECL const char *archive_read_disk_uname(struct archive *, la_int64_t);
 /* "Standard" implementation uses getpwuid_r, getgrgid_r and caches the
  * results for performance. */
 __LA_DECL int	archive_read_disk_set_standard_lookup(struct archive *);
-/* You can install your own lookups if you like. */
 __LA_DECL int	archive_read_disk_set_gname_lookup(struct archive *,
 	void * /* private_data */,
 	const char *(* /* lookup_fn */)(void *, la_int64_t),
@@ -988,7 +896,6 @@ __LA_DECL int	archive_read_disk_set_uname_lookup(struct archive *,
 	void * /* private_data */,
 	const char *(* /* lookup_fn */)(void *, la_int64_t),
 	void (* /* cleanup_fn */)(void *));
-/* Start traversal. */
 __LA_DECL int	archive_read_disk_open(struct archive *, const char *);
 __LA_DECL int	archive_read_disk_open_w(struct archive *, const wchar_t *);
 /*
@@ -1003,7 +910,6 @@ __LA_DECL int	archive_read_disk_can_descend(struct archive *);
 __LA_DECL int	archive_read_disk_current_filesystem(struct archive *);
 __LA_DECL int	archive_read_disk_current_filesystem_is_synthetic(struct archive *);
 __LA_DECL int	archive_read_disk_current_filesystem_is_remote(struct archive *);
-/* Request that the access time of the entry visited by traversal be restored. */
 __LA_DECL int  archive_read_disk_set_atime_restored(struct archive *);
 /*
  * Set behavior. The "flags" argument selects optional behavior.
@@ -1011,20 +917,14 @@ __LA_DECL int  archive_read_disk_set_atime_restored(struct archive *);
 /* Request that the access time of the entry visited by traversal be restored.
  * This is the same as archive_read_disk_set_atime_restored. */
 #define	ARCHIVE_READDISK_RESTORE_ATIME		(0x0001)
-/* Default: Do not skip an entry which has nodump flags. */
 #define	ARCHIVE_READDISK_HONOR_NODUMP		(0x0002)
 /* Default: Skip a mac resource fork file whose prefix is "._" because of
  * using copyfile. */
 #define	ARCHIVE_READDISK_MAC_COPYFILE		(0x0004)
-/* Default: Traverse mount points. */
 #define	ARCHIVE_READDISK_NO_TRAVERSE_MOUNTS	(0x0008)
-/* Default: Xattrs are read from disk. */
 #define	ARCHIVE_READDISK_NO_XATTR		(0x0010)
-/* Default: ACLs are read from disk. */
 #define	ARCHIVE_READDISK_NO_ACL			(0x0020)
-/* Default: File flags are read from disk. */
 #define	ARCHIVE_READDISK_NO_FFLAGS		(0x0040)
-/* Default: Sparse file information is read from disk. */
 #define	ARCHIVE_READDISK_NO_SPARSE		(0x0080)
 
 __LA_DECL int  archive_read_disk_set_behavior(struct archive *,
@@ -1053,7 +953,6 @@ __LA_DECL int	archive_free(struct archive *);
  * the struct archive object:
  */
 
-/* Number of filters in the current filter pipeline. */
 /* Filter #0 is the one closest to the format, -1 is a synonym for the
  * last filter, which is always the pseudo-filter that wraps the
  * client callbacks. */
@@ -1065,16 +964,12 @@ __LA_DECL const char *	 archive_filter_name(struct archive *, int);
 #if ARCHIVE_VERSION_NUMBER < 4000000
 /* These don't properly handle multiple filters, so are deprecated and
  * will eventually be removed. */
-/* As of libarchive 3.0, this is an alias for archive_filter_bytes(a, -1); */
 __LA_DECL la_int64_t	 archive_position_compressed(struct archive *)
 				__LA_DEPRECATED;
-/* As of libarchive 3.0, this is an alias for archive_filter_bytes(a, 0); */
 __LA_DECL la_int64_t	 archive_position_uncompressed(struct archive *)
 				__LA_DEPRECATED;
-/* As of libarchive 3.0, this is an alias for archive_filter_name(a, 0); */
 __LA_DECL const char	*archive_compression_name(struct archive *)
 				__LA_DEPRECATED;
-/* As of libarchive 3.0, this is an alias for archive_filter_code(a, 0); */
 __LA_DECL int		 archive_compression(struct archive *)
 				__LA_DEPRECATED;
 #endif
@@ -1110,22 +1005,17 @@ __LA_DECL int	archive_match_excluded(struct archive *,
  */
 __LA_DECL int	archive_match_path_excluded(struct archive *,
 			struct archive_entry *);
-/* Control recursive inclusion of directory content when directory is included. Default on. */
 __LA_DECL int	archive_match_set_inclusion_recursion(struct archive *, int);
-/* Add exclusion pathname pattern. */
 __LA_DECL int	archive_match_exclude_pattern(struct archive *, const char *);
 __LA_DECL int	archive_match_exclude_pattern_w(struct archive *,
 			const wchar_t *);
-/* Add exclusion pathname pattern from file. */
 __LA_DECL int	archive_match_exclude_pattern_from_file(struct archive *,
 			const char *, int _nullSeparator);
 __LA_DECL int	archive_match_exclude_pattern_from_file_w(struct archive *,
 			const wchar_t *, int _nullSeparator);
-/* Add inclusion pathname pattern. */
 __LA_DECL int	archive_match_include_pattern(struct archive *, const char *);
 __LA_DECL int	archive_match_include_pattern_w(struct archive *,
 			const wchar_t *);
-/* Add inclusion pathname pattern from file. */
 __LA_DECL int	archive_match_include_pattern_from_file(struct archive *,
 			const char *, int _nullSeparator);
 __LA_DECL int	archive_match_include_pattern_from_file_w(struct archive *,
@@ -1133,7 +1023,6 @@ __LA_DECL int	archive_match_include_pattern_from_file_w(struct archive *,
 /*
  * How to get statistic information for inclusion patterns.
  */
-/* Return the amount number of unmatched inclusion patterns. */
 __LA_DECL int	archive_match_path_unmatched_inclusions(struct archive *);
 /* Return the pattern of unmatched inclusion with ARCHIVE_OK.
  * Return ARCHIVE_EOF if there is no inclusion pattern. */
@@ -1153,30 +1042,21 @@ __LA_DECL int	archive_match_time_excluded(struct archive *,
  * Flags to tell a matching type of time stamps. These are used for
  * following functions.
  */
-/* Time flag: mtime to be tested. */
 #define ARCHIVE_MATCH_MTIME	(0x0100)
-/* Time flag: ctime to be tested. */
 #define ARCHIVE_MATCH_CTIME	(0x0200)
-/* Comparison flag: Match the time if it is newer than. */
 #define ARCHIVE_MATCH_NEWER	(0x0001)
-/* Comparison flag: Match the time if it is older than. */
 #define ARCHIVE_MATCH_OLDER	(0x0002)
-/* Comparison flag: Match the time if it is equal to. */
 #define ARCHIVE_MATCH_EQUAL	(0x0010)
-/* Set inclusion time. */
 __LA_DECL int	archive_match_include_time(struct archive *, int _flag,
 			time_t _sec, long _nsec);
-/* Set inclusion time by a date string. */
 __LA_DECL int	archive_match_include_date(struct archive *, int _flag,
 			const char *_datestr);
 __LA_DECL int	archive_match_include_date_w(struct archive *, int _flag,
 			const wchar_t *_datestr);
-/* Set inclusion time by a particular file. */
 __LA_DECL int	archive_match_include_file_time(struct archive *,
 			int _flag, const char *_pathname);
 __LA_DECL int	archive_match_include_file_time_w(struct archive *,
 			int _flag, const wchar_t *_pathname);
-/* Add exclusion entry. */
 __LA_DECL int	archive_match_exclude_entry(struct archive *,
 			int _flag, struct archive_entry *);
 
@@ -1186,7 +1066,6 @@ __LA_DECL int	archive_match_exclude_entry(struct archive *,
  */
 __LA_DECL int	archive_match_owner_excluded(struct archive *,
 			struct archive_entry *);
-/* Add inclusion uid, gid, uname and gname. */
 __LA_DECL int	archive_match_include_uid(struct archive *, la_int64_t);
 __LA_DECL int	archive_match_include_gid(struct archive *, la_int64_t);
 __LA_DECL int	archive_match_include_uname(struct archive *, const char *);
@@ -1196,15 +1075,12 @@ __LA_DECL int	archive_match_include_gname(struct archive *, const char *);
 __LA_DECL int	archive_match_include_gname_w(struct archive *,
 			const wchar_t *);
 
-/* Utility functions */
-/* Convenience function to sort a NULL terminated list of strings */
 __LA_DECL int archive_utility_string_sort(char **);
 
 #ifdef __cplusplus
 }
 #endif
 
-/* These are meaningless outside of this header. */
 #undef __LA_DECL
 
 #endif /* !ARCHIVE_H_INCLUDED */

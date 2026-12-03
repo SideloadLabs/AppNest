@@ -248,9 +248,8 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     
     UIImage* customIcon = [self customIconImage];
     if(customIcon) {
-        // persist to the same on-disk cache the generated icon uses, so readers
-        // that bypass LCAppInfo and load the PNG directly (the share extension)
-        // see the override too. clearIconCache wipes these when it changes.
+        // persist to the same on-disk cache the generated icon uses, so readers that bypass
+        // LCAppInfo and load the PNG directly (the share extension) see the override too.
         if(![NSFileManager.defaultManager fileExistsAtPath:cachedIconPath]) {
             saveCGImage([customIcon CGImage], cachedIconUrl);
         }
@@ -295,14 +294,11 @@ static BOOL LCIsContainerScopedAddonKey(NSString *key) {
     _cachedIconDark = nil;
 }
 
-// Flush the system-wide icon cache held by iconservicesd so that Files.app
-// and Springboard pick up new icons immediately without a reinstall.
-// We notify LSApplicationWorkspace that the bundle has changed, which
-// causes iconservicesd to invalidate its cached ISIcon entries for this bundle.
+// Flush the system-wide icon cache held by iconservicesd so that Files.app and
+// Springboard pick up new icons immediately without a reinstall.
 + (void)flushSystemIconCache {
-    // NSClassFromString returns Class (opaque to the compiler), so we must use
-    // id-typed intermediates for all message sends — the compiler rejects
-    // [[Class defaultWorkspace] ...] because Class has no known selectors.
+    // NSClassFromString returns Class (opaque to the compiler), so we must use id-typed intermediates for all
+    // message sends — the compiler rejects [[Class defaultWorkspace] ...] because Class has no known
     Class lsClass = NSClassFromString(@"LSApplicationWorkspace");
     if (!lsClass) return;
 

@@ -38,10 +38,8 @@ struct LCTweakItem : Hashable {
     let isFolder: Bool
     let isFramework: Bool
     let isTweak: Bool
-    // Marked by DebImporter (.lc_deb_tweak) so this folder -- which mirrors a single
-    // imported .deb's own directory structure -- is visually distinct from a plain
-    // folder the user created themselves, and so it's recognized as safe to overwrite
-    // on re-import of the same package and to clean up on delete.
+    // Marked by DebImporter (.lc_deb_tweak) so this folder -- which mirrors a single imported .deb's own
+    // directory structure -- is visually distinct from a plain folder the user created themselves, and so
     let isDebImportedTweak: Bool
 
     static let disabledSuffix = ".disabled"
@@ -519,9 +517,8 @@ struct LCTweakFolderView : View {
             return
         }
         tweakItems.remove(at: indexToRename)
-        // Renaming a deb-imported folder is otherwise allowed, but its entries in
-        // .lc_deb_redirects.plist stay keyed to the old name and go stale -- the same
-        // limitation the upstream feature ships with, not something introduced here.
+        // Renaming a deb-imported folder is otherwise allowed, but its entries in .lc_deb_redirects.plist stay
+        // keyed to the old name and go stale -- the same limitation the upstream feature ships with, not
         let newTweakItem = LCTweakItem(
             fileUrl: newUrl,
             isFolder: tweakItem.isFolder,
@@ -952,11 +949,8 @@ struct LCTweakFolderView : View {
         }
     }
 
-    // Extracts a .deb via DebImporter (ar -> control.tar/data.tar -> mirrored payload,
-    // with a bounded mv/cp/mkdir/ln-s subset of pre/postinst applied, no arbitrary script
-    // execution). See DebImporter.swift for the full extraction/redirect/jbroot pipeline;
-    // this just wires it into the folder-browser UI and surfaces any postinst/preinst
-    // lines it couldn't safely apply.
+    // Extracts a .deb via DebImporter (ar -> control.tar/data.tar -> mirrored payload, with a bounded
+    // mv/cp/mkdir/ln-s subset of pre/postinst applied, no arbitrary script execution).
     private func installDebPackage(from fileUrl: URL, fm: FileManager) async throws {
         let result: DebImportResult
         do {

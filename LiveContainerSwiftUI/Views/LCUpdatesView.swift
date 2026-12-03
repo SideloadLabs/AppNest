@@ -1,21 +1,13 @@
-//
-//  LCUpdatesView.swift
-//  LiveContainerSwiftUI
-//
-//  Rewritten to:
-//  • Use the shared DownloadTrayView overlay for all download progress display
-//    (the old per-banner inline progress indicator is removed).
-//  • Validate before installing that the IPA being downloaded actually matches
-//    an installed app (by bundle ID). If the downloaded IPA does NOT match any
-//    installed or hidden app, the install is cancelled and an alert is shown
-//    directing the user to install from the Apps tab instead.
-//  • Support queuing multiple updates at once via DownloadQueueManager.
-//
+//  LCUpdatesView.swift LiveContainerSwiftUI  Rewritten to: • Use the shared DownloadTrayView overlay for
+// all download progress display (the old per-banner inline progress indicator is removed).
 
 import SwiftUI
 
 struct LCUpdatesView: View {
     @EnvironmentObject private var sharedModel: SharedModel
+    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) private var appGridShowLabels = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     // ── Internal model ────────────────────────────────────────────────────────
 
@@ -87,16 +79,8 @@ struct LCUpdatesView: View {
         }
     }
 
-    // ── Toolbar ───────────────────────────────────────────────────────────────
-    // Each ToolbarItem below is always present (never conditionally included
-    // via if/else at the @ToolbarContentBuilder level) — that requires
-    // ToolbarContent's buildEither, which needs iOS 16+, but this project's
-    // deployment target is iOS 15. Instead, each item's *content* is one
-    // small helper view (below) that does its own if/else internally, using
-    // the ordinary @ViewBuilder every View's body already gets (iOS 13+),
-    // rendering EmptyView() when that slot has nothing to show. Keeping each
-    // ToolbarItem's own closure down to a single view-init call is also what
-    // keeps the type-checker from timing out on this expression.
+    // ── Toolbar ─────────────────────────────────────────────────────────────── Each ToolbarItem below is
+    // always present (never conditionally included via if/else at the @ToolbarContentBuilder level) —
     private func startUpdateAll() {
         Task { await updateAll() }
     }
@@ -128,7 +112,28 @@ struct LCUpdatesView: View {
                         .frame(maxWidth: .infinity, minHeight: 300)
 
                     } else {
-                        VStack(spacing: 8) {
+                        if interfaceStyle == .grid {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: appGridShowLabels ? 90 : 92), spacing: appGridShowLabels ? 20 : 18)], spacing: appGridShowLabels ? 32 : 22) {
+                                ForEach(updateEntries) { entry in
+                                    LCStoreGridTile(title: entry.app.appInfo.displayName() ?? "", showLabels: appGridShowLabels, badge: entry.newVersion.version) {
+                                        if isMultiSelectMode {
+                                            if selectedEntryIds.contains(entry.id) { selectedEntryIds.remove(entry.id) } else { selectedEntryIds.insert(entry.id) }
+                                        } else {
+                                            queueUpdate(entry: entry)
+                                        }
+                                    } icon: {
+                                        IconImageView(icon: entry.app.appInfo.iconIsDarkIcon(LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")))
+                                            .opacity(isMultiSelectMode && !selectedEntryIds.contains(entry.id) ? 0.5 : 1)
+                                    }
+                                    .contextMenu {
+                                        Button("lc.common.update".loc) { queueUpdate(entry: entry) }
+                                        Button(role: .destructive) { ignoreConfirmEntry = entry } label: { Text("lc.updates.ignoreThisUpdate".loc) }
+                                    }
+                                }
+                            }
+                            .padding().padding(.bottom, 80)
+                        } else {
+                        LazyVGrid(columns: lcTwoColumnGrid, spacing: 8) {
                             ForEach(updateEntries) { entry in
                                 let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
                                 let isQueued         = queuedBundleIds.contains(bundleId)
@@ -158,6 +163,7 @@ struct LCUpdatesView: View {
                         .padding()
                         // Extra bottom padding so the tray doesn't cover the last banner
                         .padding(.bottom, 80)
+                        }
                     }
                 }
                 .navigationTitle("lc.tabView.updates".loc)
@@ -185,10 +191,8 @@ struct LCUpdatesView: View {
             }
             .navigationViewStyle(.stack)
 
-            // ── Persistent download tray ──────────────────────────────────────
-            // Updates tab only shows the tray for tracking; the install actions
-            // (From File / From URL) are intentionally omitted here — updates come
-            // from sources. We pass nil callbacks so the tray shows download rows only.
+            // ── Persistent download tray ────────────────────────────────────── Updates tab only shows the tray for
+            // tracking; the install actions (From File / From URL) are intentionally omitted here — updates
             DownloadTrayView(
                 manager: sharedModel.downloadHelper,
                 onInstallIPA: { choosingIPA = true },
@@ -214,9 +218,8 @@ struct LCUpdatesView: View {
         } message: {
             Text("lc.updates.notAnUpdate.message %@".localizeWithFormat(notAnUpdateAppName))
         }
-        // Ignore-update confirmation, shown after a long press on a banner.
-        // This only silences the specific version currently being offered —
-        // it does not touch the app's "Ignore Updates" setting.
+        // Ignore-update confirmation, shown after a long press on a banner. This only silences the specific
+        // version currently being offered — it does not touch the app's "Ignore Updates" setting.
         .alert(
             "lc.updates.ignoreUpdate.title".loc,
             isPresented: Binding(
@@ -236,9 +239,8 @@ struct LCUpdatesView: View {
         } message: {
             Text("lc.updates.ignoreUpdate.message %@".localizeWithFormat(ignoreConfirmEntry?.app.appInfo.displayName() ?? ""))
         }
-        // Bulk ignore confirmation for multiselect. Same scope as the single
-        // long-press action: only the specific version currently on offer for
-        // each selected app is silenced, not the app's "Ignore Updates" setting.
+        // Bulk ignore confirmation for multiselect. Same scope as the single long-press action: only the specific
+        // version currently on offer for each selected app is silenced, not the app's "Ignore Updates"
         .alert(
             "lc.updates.ignoreUpdate.title".loc,
             isPresented: $multiIgnoreConfirmShown
@@ -318,11 +320,8 @@ struct LCUpdatesView: View {
         sharedModel.downloadHelper._pendingLegacyName = entry.app.appInfo.displayName()
         sharedModel.downloadHelper.isUpdate = true
 
-        // We validate the download AFTER it completes by inspecting the installed IPA.
-        // The validation is done inside LCAppListView.installIpaFile which checks the
-        // bundle ID of the extracted app against installed apps.
-        // Here we add a secondary pre-flight guard: verify the source version's bundle
-        // ID still matches what is installed (guards against source mismatches).
+        // We validate the download AFTER it completes by inspecting the installed IPA. The validation is done
+        // inside LCAppListView.installIpaFile which checks the bundle ID of the extracted app against
         let downloadURL = entry.newVersion.downloadURL
         // Look up iconURL from sources for this app
         let sourceIconURL: URL? = sharedModel.sourcesViewModel.sources
@@ -411,29 +410,14 @@ struct LCUpdatesView: View {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MARK: - UpdateBannerView
-//
-// Removed the inline download progress indicator — the shared DownloadTrayView
+//  Removed the inline download progress indicator — the shared DownloadTrayView
 // overlay at the bottom of the screen handles all download visibility.
-// The Update button becomes a checkmark (queued state) or a spinner while active.
-// ─────────────────────────────────────────────────────────────────────────────
 
-// ── Toolbar button subviews ──────────────────────────────────────────────────
-// Each kept intentionally tiny/monomorphic so the type-checker has no trouble
-// with any one of them individually. Every ToolbarItem in the toolbar above
-// is always present; these decide what (if anything) to render for their
-// slot using an ordinary @ViewBuilder if/else in their own `body` — that's
-// available since iOS 13, unlike @ToolbarContentBuilder's conditional
-// support (buildEither), which needs iOS 16 and this project targets iOS 15.
+// ── Toolbar button subviews ────────────────────────────────────────────────── Each kept intentionally
+// tiny/monomorphic so the type-checker has no trouble with any one of them individually.
 
-// Applies the Updates tab's toolbar. This is a ViewModifier (not an inline
-// .toolbar { } closure) specifically so the iOS-26-only ToolbarSpacer can be
-// included conditionally: any conditional at all inside a
-// @ToolbarContentBuilder closure — even a single-sided `if` with no `else`,
-// via buildIf — requires iOS 16, but this project's deployment target is
-// iOS 15. Branching here instead, in an ordinary ViewModifier.body(content:),
-// uses View's own @ViewBuilder (if/else since iOS 13), so each branch below
-// gets its own complete, statically-determined .toolbar { } with no
-// conditional content inside the builder itself.
+// Applies the Updates tab's toolbar. This is a ViewModifier (not an inline .toolbar { } closure)
+// specifically so the iOS-26-only ToolbarSpacer can be included conditionally: any conditional at all
 private struct UpdatesToolbarModifier: ViewModifier {
     @Binding var isMultiSelectMode: Bool
     @Binding var selectedEntryIds: Set<ObjectIdentifier>
@@ -452,20 +436,17 @@ private struct UpdatesToolbarModifier: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
+                ToolbarItem(placement: .topBarTrailing) { LCInterfaceStyleToggle() }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
-                // Separate ToolbarItems (rather than one ToolbarItemGroup) so
-                // these two don't get visually merged into a single shared
-                // capsule/border by the system toolbar styling.
+                // Separate ToolbarItems (rather than one ToolbarItemGroup) so these two don't get visually
+                // merged into a single shared capsule/border by the system toolbar styling.
                 ToolbarItem(placement: .topBarTrailing) {
                     UpdatesEnterSelectButton(show: showSelectRow, isMultiSelectMode: $isMultiSelectMode)
                 }
-                // iOS 26's Liquid Glass toolbar visually groups adjacent
-                // same-placement items into one shared capsule regardless of
-                // them being separate ToolbarItems — a plain spacer between
-                // them is what actually breaks that grouping. Only available
-                // here, hence this whole branch being iOS-26-gated.
+                // iOS 26's Liquid Glass toolbar visually groups adjacent same-placement items into one shared capsule
+                // regardless of them being separate ToolbarItems — a plain spacer between them is what actually
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     UpdatesUpdateAllButton(show: showSelectRow, isUpdatingAll: isUpdatingAll, isDisabled: isUpdateAllDisabled, action: onUpdateAll)
@@ -476,6 +457,7 @@ private struct UpdatesToolbarModifier: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
+                ToolbarItem(placement: .topBarTrailing) { LCInterfaceStyleToggle() }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
@@ -764,14 +746,8 @@ private struct UpdateBannerView: View {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MARK: - Update-vs-new-install validation
-//
-// This extension is called by LCAppListView.installIpaFile after unpacking the IPA.
-// It checks the extracted app's bundle ID against all installed (and hidden) apps.
-// If no match is found the install is aborted and the user is shown an alert.
-//
-// LCAppListView calls this before moving the app bundle into Applications/:
-//   guard try LCUpdatesValidator.validateIfMarkedAsUpdate(bundleId:installedVersion:allApps:)
-// ─────────────────────────────────────────────────────────────────────────────
+//  This extension is called by LCAppListView.installIpaFile after unpacking the IPA. It
+// checks the extracted app's bundle ID against all installed (and hidden) apps.
 
 enum LCUpdatesValidator {
     /// Returns nil if the download is fine to proceed.

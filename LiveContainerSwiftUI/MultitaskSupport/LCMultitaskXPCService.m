@@ -1,9 +1,5 @@
-//
-//  LCMultitaskXPCService.m
-//  LiveContainer
-//
-//  Created by Duy Tran on 29/4/26
-//
+//  LCMultitaskXPCService.m LiveContainer
+// Created by Duy Tran on 29/4/26
 
 #import <Foundation/Foundation.h>
 #import "utils.h"

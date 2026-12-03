@@ -67,9 +67,8 @@ static unsigned int (*orig_if_nametoindex)(const char *ifname);
 static char *(*orig_if_indextoname)(unsigned int ifindex, char *ifname);
 static struct if_nameindex *(*orig_if_nameindex)(void);
 
-// fishhook only fills orig_* when an already-loaded image imports the symbol. For guest images loaded
-// later (or tweaks that re-capture the hook), orig_* stays NULL, which made the hooks fail (-1 / ENOSYS)
-// or crash (sigaction). Resolve the real implementation lazily instead.
+// fishhook only fills orig_* when an already-loaded image imports the symbol. For guest images loaded later
+// (or tweaks that re-capture the hook), orig_* stays NULL, which made the hooks fail (-1 /
 #define LC_RESOLVE_ORIG(ptr, name) do { \
     if (!(ptr)) { *(void **)&(ptr) = dlsym(RTLD_DEFAULT, name); } \
 } while (0)
@@ -88,9 +87,7 @@ int (*orig_sigaction)(int sig, const struct sigaction *restrict act, struct siga
 static int (*orig_csops)(pid_t pid, unsigned int ops, void *useraddr, size_t usersize) = NULL;
 static int (*orig_csops_audittoken)(pid_t pid, unsigned int ops, void *useraddr, size_t usersize, audit_token_t *token) = NULL;
 static BOOL gEnableGuestSelfCSOpsShim = NO;
-// Apple Sign In
-// TODO
-// SSL Pinning
+// Apple Sign In TODO SSL Pinning
 static IMP orig_afSecurityPolicySetSSLPinningMode = NULL;
 static IMP orig_afSecurityPolicySetAllowInvalidCertificates = NULL;
 static IMP orig_afSecurityPolicyPolicyWithPinningMode = NULL;
@@ -232,21 +229,11 @@ static void detectConfiguredTweaksEarly(void) {
 // static bool shouldHideLibrary(const char* imageName) {
 //     if (!imageName) return false;
 
-//     // Convert to lowercase for case-insensitive comparison
-//     char lowerImageName[1024];
-//     strlcpy(lowerImageName, imageName, sizeof(lowerImageName));
-//     for (int i = 0; lowerImageName[i]; i++) {
-//         lowerImageName[i] = tolower(lowerImageName[i]);
-//     }
+// // Convert to lowercase for case-insensitive comparison char lowerImageName[1024];
+// strlcpy(lowerImageName, imageName, sizeof(lowerImageName)); for (int i = 0; lowerImageName[i]; i++)
 
-//     // MARK: TODO: Add dynamically by enumarating injected dylibs
-//     return (strstr(lowerImageName, "substrate") ||      // All substrate variants
-//             strstr(lowerImageName, "tweakloader") ||    // TweakLoader
-//             strstr(lowerImageName, "flex") ||           // Flex
-//             strstr(lowerImageName, "frida") ||          // Frida
-//             strstr(lowerImageName, "livecontainershared"));   // LiveContainerShared
-// }
-// Enhanced shouldHideLibrary function
+// // MARK: TODO: Add dynamically by enumarating injected dylibs return (strstr(lowerImageName, "substrate")
+// ||      // All substrate variants strstr(lowerImageName, "tweakloader") ||    // TweakLoader
 static bool shouldHideLibrary(const char* imageName) {
     if (!imageName) return false;
 
@@ -293,58 +280,26 @@ static void ensureAppMainIndexIsSet(void) {
     NSLog(@"[LC] ERROR: Could not find guest app executable!");
 }
 
-// Helper for LiveContainer special case handling
-// static bool isLiveContainerImage(uint32_t imageIndex, const char* imageName) {
-//     return imageIndex == lcImageIndex || (imageName && strstr(imageName, "LiveContainer"));
-// }
+// Helper for LiveContainer special case handling static bool isLiveContainerImage(uint32_t imageIndex,
+// const char* imageName) { return imageIndex == lcImageIndex || (imageName && strstr(imageName,
 
-// static uint32_t handleLiveContainerReplacement(uint32_t imageIndex) {
-//     if (imageIndex == lcImageIndex) {
-//         if (!appExecutableFileTypeOverwritten) {
-//             overwriteAppExecutableFileType();
-//             appExecutableFileTypeOverwritten = true;
-//         }
-//         return appMainImageIndex;
-//     }
-//     return imageIndex;
-// }
+// static uint32_t handleLiveContainerReplacement(uint32_t imageIndex) { if (imageIndex ==
+// lcImageIndex) { if (!appExecutableFileTypeOverwritten) { overwriteAppExecutableFileType();
 
-// static inline int translateImageIndex(int origin) {
-//     if(origin == lcImageIndex) {
-//         if(!appExecutableFileTypeOverwritten) {
-//             overwriteAppExecutableFileType();
-//             appExecutableFileTypeOverwritten = true;
-//         }
+// static inline int translateImageIndex(int origin) { if(origin == lcImageIndex) {
+// if(!appExecutableFileTypeOverwritten) { overwriteAppExecutableFileType(); appExecutableFileTypeOverwritten
 
 //         return appMainImageIndex;
 //     }
 
-//     // find tweakloader index
-//     if(tweakLoaderLoaded && tweakLoaderIndex == 0) {
-//         const char* tweakloaderPath = [[[[NSUserDefaults lcMainBundle] bundlePath] stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"] UTF8String];
-//         if(tweakloaderPath) {
-//             uint32_t imageCount = orig_dyld_image_count();
-//             for(uint32_t i = imageCount - 1; i >= 0; --i) {
-//                 const char* imgName = orig_dyld_get_image_name(i);
-//                 if(imgName && strcmp(imgName, tweakloaderPath) == 0) {
-//                     tweakLoaderIndex = i;
-//                     break;
-//                 }
-//             }
-//         }
+// // find tweakloader index if(tweakLoaderLoaded && tweakLoaderIndex == 0) { const
+// char* tweakloaderPath = [[[[NSUserDefaults lcMainBundle] bundlePath]
 
-//         if(tweakLoaderIndex == 0) {
-//             tweakLoaderIndex = -1; // can't find, don't search again in the future
-//         }
-//     }
+// if(tweakLoaderIndex == 0) { tweakLoaderIndex = -1; // can't
+// find, don't search again in the future } }
 
-//     if(tweakLoaderLoaded && tweakLoaderIndex > 0 && origin >= tweakLoaderIndex) {
-//         return origin + 2;
-//     } else if(origin >= appMainImageIndex) {
-//         return origin + 1;
-//     }
-//     return origin;
-// }
+// if(tweakLoaderLoaded && tweakLoaderIndex > 0 && origin >= tweakLoaderIndex) { return origin +
+// 2; } else if(origin >= appMainImageIndex) { return origin + 1; } return origin; }
 
 // MARK: Dyld Section
 
@@ -380,19 +335,8 @@ void* hook_dlsym(void * __handle, const char * __symbol) {
         strcmp(__symbol, "_logos_register_hook") == 0 ||
         strcmp(__symbol, "_logos_method_replaced") == 0 ||
 
-        // Objective-C runtime introspection: Crashing some apps
-        // strcmp(__symbol, "method_exchangeImplementations") == 0 ||
-        // strcmp(__symbol, "class_getInstanceMethod") == 0 ||
-        // strcmp(__symbol, "class_addMethod") == 0 ||
-        // strcmp(__symbol, "method_getImplementation") == 0 ||
-        // strcmp(__symbol, "method_setImplementation") == 0 ||
-        // strcmp(__symbol, "class_copyMethodList") == 0 ||
-        // strcmp(__symbol, "class_getMethodImplementation") == 0 ||
-        // strcmp(__symbol, "method_getName") == 0 ||
-        // strcmp(__symbol, "method_getTypeEncoding") == 0 ||
-        // strcmp(__symbol, "object_getClass") == 0 ||
-        // strcmp(__symbol, "objc_getAssociatedObject") == 0 ||
-        // strcmp(__symbol, "objc_setAssociatedObject") == 0 ||
+        // Objective-C runtime introspection: Crashing some apps strcmp(__symbol,
+        // "method_exchangeImplementations") == 0 || strcmp(__symbol, "class_getInstanceMethod") == 0 ||
 
         // Litehook-specific symbols
         strcmp(__symbol, "litehook_find_dsc_symbol") == 0 ||
@@ -402,15 +346,11 @@ void* hook_dlsym(void * __handle, const char * __symbol) {
         strcmp(__symbol, "_litehook_find_dsc_symbol") == 0 ||
         strcmp(__symbol, "_litehook_find_symbol") == 0 ||
 
-        // NOT USED - DSC iteration functions
-        // strcmp(__symbol, "dyld_shared_cache_some_image_only_contains_addr") == 0 ||
-        // strcmp(__symbol, "dyld_shared_cache_iterate_text") == 0 ||
-        // strcmp(__symbol, "_dyld_shared_cache_contains_path") == 0 ||
+        // NOT USED - DSC iteration functions strcmp(__symbol,
+        // "dyld_shared_cache_some_image_only_contains_addr") == 0 || strcmp(__symbol,
 
-        // NOT USED - Mach-O parsing (you use dlsym instead)
-        // strcmp(__symbol, "getsectiondata") == 0 ||
-        // strcmp(__symbol, "getsegmentdata") == 0 ||
-        // strcmp(__symbol, "_dyld_get_image_slide") == 0 ||
+        // NOT USED - Mach-O parsing (you use dlsym instead) strcmp(__symbol, "getsectiondata") == 0 ||
+        // strcmp(__symbol, "getsegmentdata") == 0 || strcmp(__symbol, "_dyld_get_image_slide") == 0 ||
 
         strcmp(__symbol, "ZzBuildHook") == 0 ||
         strcmp(__symbol, "DobbyHook") == 0 ||
@@ -444,9 +384,8 @@ void* hook_dlsym(void * __handle, const char * __symbol) {
     __attribute__((musttail)) return orig_dlsym(__handle, __symbol);
 }
 
-// uint32_t hook_dyld_image_count(void) {
-//     return orig_dyld_image_count() - 1 - (uint32_t)tweakLoaderLoaded;
-// }
+// uint32_t hook_dyld_image_count(void) { return
+// orig_dyld_image_count() - 1 - (uint32_t)tweakLoaderLoaded; }
 uint32_t hook_dyld_image_count(void) {
     uint32_t count = orig_dyld_image_count();
 
@@ -463,8 +402,7 @@ uint32_t hook_dyld_image_count(void) {
 }
 
 // const struct mach_header* hook_dyld_get_image_header(uint32_t image_index) {
-//     __attribute__((musttail)) return orig_dyld_get_image_header(translateImageIndex(image_index));
-// }
+// __attribute__((musttail)) return orig_dyld_get_image_header(translateImageIndex(image_index));
 const struct mach_header* hook_dyld_get_image_header(uint32_t image_index) {
     // ALWAYS handle LiveContainer replacement first (at virtual index level)
     if(image_index == lcImageIndex) {
@@ -502,9 +440,8 @@ const struct mach_header* hook_dyld_get_image_header(uint32_t image_index) {
     return NULL;
 }
 
-// intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t image_index) {
-//     __attribute__((musttail)) return orig_dyld_get_image_vmaddr_slide(translateImageIndex(image_index));
-// }
+// intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t image_index) { __attribute__((musttail))
+// return orig_dyld_get_image_vmaddr_slide(translateImageIndex(image_index)); }
 intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t image_index) {
     // ALWAYS handle LiveContainer replacement first (at virtual index level)
     if(image_index == lcImageIndex) {
@@ -542,8 +479,7 @@ intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t image_index) {
 }
 
 // const char* hook_dyld_get_image_name(uint32_t image_index) {
-//     __attribute__((musttail)) return orig_dyld_get_image_name(translateImageIndex(image_index));
-// }
+// __attribute__((musttail)) return
 const char* hook_dyld_get_image_name(uint32_t image_index) {
     // ALWAYS handle LiveContainer replacement first (at virtual index level)
     if(image_index == lcImageIndex) {
@@ -1005,11 +941,8 @@ static int hook_getifaddrs(struct ifaddrs **ifap) {
         return result;
     }
 
-    // NOTE: Do NOT unlink/free nodes from the getifaddrs() list.
-    // Apple's getifaddrs/freeifaddrs implementation may share allocations between nodes
-    // (e.g., ifa_name pointers), so freeing a subset can corrupt the remaining list and crash.
-    // Instead, sanitize VPN-marking interface names in-place so callers don't see high-signal names
-    // like "utunX".
+    // NOTE: Do NOT unlink/free nodes from the getifaddrs() list. Apple's getifaddrs/freeifaddrs implementation
+    // may share allocations between nodes (e.g., ifa_name pointers), so freeing a subset can corrupt
     for (struct ifaddrs *node = *ifap; node != NULL; node = node->ifa_next) {
         if (!node->ifa_name) {
             continue;
@@ -1457,12 +1390,130 @@ static void hook_SSL_CTX_set_custom_verify(void *ctx, int mode, int (*callback)(
 
 // MARK : Signal Handlers
 
+// ---- Crash diagnostics ------------------------------------------
+// ------------------------------ Guest tweaks (e.g.
+#include <signal.h>
+#include <pthread.h>
+#include <sys/ucontext.h>
+#include <stdarg.h>
+
+static struct sigaction gLCGuestSigActions[NSIG];
+static BOOL gLCGuestSigSet[NSIG];
+
+static BOOL LCIsFatalSignal(int sig) {
+    switch (sig) {
+        case SIGSEGV: case SIGBUS: case SIGILL: case SIGABRT: case SIGTRAP: case SIGFPE: case SIGSYS:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static void LCCrashLog(const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        write(STDERR_FILENO, buf, (size_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1));
+    }
+}
+
+static void LCCrashLogAddr(const char *label, uintptr_t addr) {
+    Dl_info info;
+    if (addr && dladdr((void *)addr, &info) && info.dli_fname) {
+        const char *img = strrchr(info.dli_fname, '/');
+        img = img ? img + 1 : info.dli_fname;
+        LCCrashLog("[LC][CRASH]   %-4s 0x%llx  %s+0x%llx  %s+0x%llx\n", label, (unsigned long long)addr,
+                   img, (unsigned long long)(addr - (uintptr_t)info.dli_fbase),
+                   info.dli_sname ? info.dli_sname : "?", info.dli_saddr ? (unsigned long long)(addr - (uintptr_t)info.dli_saddr) : 0ULL);
+    } else {
+        LCCrashLog("[LC][CRASH]   %-4s 0x%llx\n", label, (unsigned long long)addr);
+    }
+}
+
+static void lc_fatal_signal_handler(int sig, siginfo_t *info, void *uctx) {
+    static volatile sig_atomic_t entered = 0;
+    if (entered++ == 0) {
+        LCCrashLog("[LC][CRASH] ===== fatal signal %d (%s) code=%d fault_addr=%p thread=%s =====\n",
+                   sig, strsignal(sig), info ? info->si_code : 0, info ? info->si_addr : NULL,
+                   pthread_main_np() ? "main" : "secondary");
+        ucontext_t *uc = (ucontext_t *)uctx;
+        if (uc && uc->uc_mcontext) {
+            uintptr_t pc = (uintptr_t)__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+            uintptr_t lr = (uintptr_t)__darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
+            uintptr_t fp = (uintptr_t)__darwin_arm_thread_state64_get_fp(uc->uc_mcontext->__ss);
+            LCCrashLogAddr("pc", pc);
+            LCCrashLogAddr("lr", lr);
+            // Frame-pointer walk; stop on anything that is not a plausible, ascending, aligned frame.
+            for (int depth = 0; depth < 24 && fp && (fp & 0xf) == 0; depth++) {
+                uintptr_t *frame = (uintptr_t *)fp;
+                uintptr_t next = frame[0];
+                uintptr_t ret = frame[1];
+                char label[8];
+                snprintf(label, sizeof(label), "#%d", depth);
+                LCCrashLogAddr(label, ret);
+                if (next <= fp) break;
+                fp = next;
+            }
+        }
+        LCCrashLog("[LC][CRASH] ===== end =====\n");
+    }
+    if (sig <= 0 || sig >= NSIG || !gLCGuestSigSet[sig]) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    struct sigaction guest = gLCGuestSigActions[sig];
+    if (guest.sa_flags & SA_SIGINFO) {
+        guest.sa_sigaction(sig, info, uctx);
+    } else if (guest.sa_handler != SIG_DFL && guest.sa_handler != SIG_IGN) {
+        guest.sa_handler(sig);
+    } else {
+        signal(sig, SIG_DFL);
+        raise(sig);
+    }
+}
+
 int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict oact) {
     LC_RESOLVE_ORIG(orig_sigaction, "sigaction");
     if (!orig_sigaction) {
         errno = ENOSYS;
         return -1;
     }
+
+    if (sig > 0 && sig < NSIG && LCIsFatalSignal(sig)) {
+        // Report the guest's own previous handler (never ours), or "none".
+        if (oact) {
+            if (gLCGuestSigSet[sig]) {
+                *oact = gLCGuestSigActions[sig];
+            } else {
+                memset(oact, 0, sizeof(struct sigaction));
+                oact->sa_handler = SIG_DFL;
+            }
+        }
+        if (!act) {
+            return 0;
+        }
+        if (act->sa_handler == SIG_DFL || act->sa_handler == SIG_IGN) {
+            gLCGuestSigSet[sig] = NO;
+            return orig_sigaction(sig, act, NULL);
+        }
+        gLCGuestSigActions[sig] = *act;
+        gLCGuestSigSet[sig] = YES;
+        Dl_info dl;
+        const void *handlerPtr = (act->sa_flags & SA_SIGINFO) ? (const void *)act->sa_sigaction : (const void *)act->sa_handler;
+        NSLog(@"[LC] guest installs handler for signal %d (%s) at %p (%s)", sig, strsignal(sig), handlerPtr,
+              (dladdr(handlerPtr, &dl) && dl.dli_fname) ? strrchr(dl.dli_fname, '/') + 1 : "?");
+        struct sigaction mine;
+        memset(&mine, 0, sizeof(mine));
+        mine.sa_sigaction = lc_fatal_signal_handler;
+        mine.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&mine.sa_mask);
+        return orig_sigaction(sig, &mine, NULL);
+    }
+
     // Call the original function first
     int result = orig_sigaction(sig, act, oact);
 
@@ -1471,47 +1522,55 @@ int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigacti
         // Make it look like no signal handler is installed
         memset(oact, 0, sizeof(struct sigaction));
         oact->sa_handler = SIG_DFL; // Default handler
-
-        // NSLog(@"[LC] 🎭 Hiding signal handler for signal %d", sig);
     }
 
     return result;
 }
 
-// Advanced Signal handler hook
-// int hook_sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict oact) {
-//     int result = orig_sigaction(sig, act, oact);
+// Called right before jumping into the guest's main. Tweaks that fished their own `sigaction` slot install
+// their handler without going through hook_sigaction, so adopt whatever fatal-signal handler is
+void LCInstallCrashDiagnostics(void) {
+    int (*realSigaction)(int, const struct sigaction *, struct sigaction *) = (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(RTLD_DEFAULT, "sigaction");
+    if (!realSigaction) return;
+    static const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE, SIGSYS};
+    for (size_t i = 0; i < sizeof(sigs)/sizeof(sigs[0]); i++) {
+        int sig = sigs[i];
+        struct sigaction cur;
+        memset(&cur, 0, sizeof(cur));
+        if (realSigaction(sig, NULL, &cur) != 0) continue;
+        BOOL hasHandler = (cur.sa_flags & SA_SIGINFO) ? (cur.sa_sigaction != NULL) : (cur.sa_handler != SIG_DFL && cur.sa_handler != SIG_IGN);
+        if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == lc_fatal_signal_handler) continue;
+        if (hasHandler) {
+            gLCGuestSigActions[sig] = cur;
+            gLCGuestSigSet[sig] = YES;
+            Dl_info dl;
+            const void *h = (cur.sa_flags & SA_SIGINFO) ? (const void *)cur.sa_sigaction : (const void *)cur.sa_handler;
+            NSLog(@"[LC] adopted existing handler for signal %d (%s) at %p (%s)", sig, strsignal(sig), h,
+                  (dladdr(h, &dl) && dl.dli_fname) ? strrchr(dl.dli_fname, '/') + 1 : "?");
+        } else {
+            gLCGuestSigSet[sig] = NO;
+        }
+        struct sigaction mine;
+        memset(&mine, 0, sizeof(mine));
+        mine.sa_sigaction = lc_fatal_signal_handler;
+        mine.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&mine.sa_mask);
+        realSigaction(sig, &mine, NULL);
+    }
+    NSLog(@"[LC] crash diagnostics armed");
+}
 
-//     if (act == NULL && oact != NULL) {
-//         // List of signals commonly checked by anti-debugging
-//         static const int suspiciousSignals[] = {
-//             SIGTRAP,  // Debugger breakpoints
-//             SIGSTOP,  // Process stopping
-//             SIGTSTP,  // Terminal stop
-//             SIGCONT,  // Continue after stop
-//             SIGSEGV,  // Segmentation fault (crash reporters)
-//             SIGBUS,   // Bus error
-//             SIGILL,   // Illegal instruction
-//             SIGABRT,  // Abort signal
-//             SIGFPE,   // Floating point exception
-//         };
+// Advanced Signal handler hook int hook_sigaction(int sig, const struct sigaction *restrict act,
+// struct sigaction *restrict oact) { int result = orig_sigaction(sig, act, oact)
 
-//         // Check if this signal is commonly monitored
-//         bool shouldSpoof = false;
-//         for (int i = 0; i < sizeof(suspiciousSignals)/sizeof(int); i++) {
-//             if (sig == suspiciousSignals[i]) {
-//                 shouldSpoof = true;
-//                 break;
-//             }
-//         }
+// if (act == NULL && oact != NULL) { // List of signals commonly checked by anti-debugging static const
+// int suspiciousSignals[] = { SIGTRAP,  // Debugger breakpoints SIGSTOP,  // Process stopping
 
-//         if (shouldSpoof) {
-//             // Clear the signal handler to look clean
-//             memset(oact, 0, sizeof(struct sigaction));
-//             oact->sa_handler = SIG_DFL;
-//             NSLog(@"[LC] 🎭 Spoofed signal handler for signal %d (%s)", sig, strsignal(sig));
-//         }
-//     }
+// // Check if this signal is commonly monitored bool shouldSpoof = false; for (int i = 0; i <
+// sizeof(suspiciousSignals)/sizeof(int); i++) { if (sig == suspiciousSignals[i]) { shouldSpoof = true; break;
+
+// if (shouldSpoof) { // Clear the signal handler to look clean memset(oact, 0, sizeof(struct sigaction));
+// oact->sa_handler = SIG_DFL; NSLog(@"[LC] 🎭 Spoofed signal handler for signal %d (%s)", sig,
 
 //     return result;
 // }
@@ -2015,6 +2074,8 @@ static void lc_installDyldCoreHooks(bool hideLiveContainer) {
     rebind_symbols((struct rebinding[1]){
         {"sigaction", (void *)hook_sigaction, (void **)&orig_sigaction},
     }, 1);
+    // Also cover images loaded later (guest binary + injected tweaks), so their fatal-signal handlers get wrapped.
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, sigaction, hook_sigaction, nil);
 }
 
 // MARK: Init / Network
