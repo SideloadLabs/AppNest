@@ -1435,6 +1435,22 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // force it off for SideStore regardless of the per-app setting, rather
     // than leave a user-configurable option that reliably crashes this one app.
     uint32_t spoofSDKVersion = isSideStore ? 0 : [guestAppInfo[@"spoofSDKVersion"] unsignedIntValue];
+    // The host is linked against a newer SDK than most guests. On iOS 26+ UIKit then
+    // enforces newer scene-lifecycle rules on legacy guests (SIGTRAP in a FrontBoard
+    // scene-update callback right after UIApplicationMain). Present such guests with
+    // their own build SDK unless the user configured something explicit.
+    if (!spoofSDKVersion && !isSideStore && ![guestAppInfo[@"is32bit"] boolValue] && !isSharedBundle) {
+        if (@available(iOS 26.0, *)) {
+            __block uint32_t guestSdk = 0;
+            LCParseMachO(appExecPath, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr) {
+                guestSdk = dyld_get_sdk_version((const struct mach_header *)header);
+            });
+            if (guestSdk && guestSdk < 0x001a0000) {
+                spoofSDKVersion = guestSdk < 0xb0000 ? 0xb0000 : guestSdk;
+                NSLog(@"[LCBootstrap] auto SDK spoof %08x", spoofSDKVersion);
+            }
+        }
+    }
     DyldHooksInit([guestAppInfo[@"hideLiveContainer"] boolValue], hookDlopen, spoofSDKVersion);
     
     // IDFV spoofing is handled by UIKit+GuestHooks.m via UIDevice.identifierForVendor swizzle,

@@ -152,7 +152,7 @@ struct LCUpdatesView: View {
                             }
                             .padding().padding(.bottom, 80)
                         } else {
-                        LazyVGrid(columns: horizontalSizeClass == .regular ? [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)] : [GridItem(.flexible())], spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)], spacing: 8) {
                             ForEach(updateEntries) { entry in
                                 let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
                                 let isQueued         = queuedBundleIds.contains(bundleId)

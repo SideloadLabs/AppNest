@@ -966,7 +966,7 @@ private struct LCSourceDetailView: View {
                         }
                         .padding()
                     } else {
-                    LazyVGrid(columns: horizontalSizeClass == .regular ? [GridItem(.adaptive(minimum: 380), spacing: 12, alignment: .top)] : [GridItem(.flexible())], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 12, alignment: .top)], spacing: 12) {
                         ForEach(filteredApps) { resolved in
                             VStack(alignment: .leading, spacing: 4) {
                                 LCSourceAppBanner(
