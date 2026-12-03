@@ -128,14 +128,12 @@ class AppInfoProvider {
 // MARK: - MultitaskDockView Manager
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
-     //⭐️⭐️⭐️⤵️
      @Published var menuUpdateTrigger: UUID = UUID()
     @objc public func refreshMenu() {
         DispatchQueue.main.async {
             self.menuUpdateTrigger = UUID()
         }
     }
-    //⭐️⭐️⭐️⤴️
     
     @objc public static let shared = MultitaskDockManager()
     
@@ -1209,7 +1207,6 @@ struct AppIconView: View {
             }
         }
         .frame(width: iconSize, height: iconSize)
-        //⭐️⭐️⭐️⤵️
         .contextMenu {
             ControlMenuContent(app: app)
         }
@@ -1220,7 +1217,6 @@ struct AppIconView: View {
                 let _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: location)
             }
         )
-        //⭐️⭐️⭐️⤴️
         .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 3)
         .scaleEffect(isPressed ? 1.15 : 1.0)
         .animation(.easeInOut(duration: 0.1), value: isPressed)

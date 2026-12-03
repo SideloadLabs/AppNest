@@ -57,9 +57,8 @@ static NSDictionary *retrievedAppInfo;
 extern int LiveContainerMain(int argc, char *argv[]);
 static char **_envp, **_apple = NULL;
 int LiveProcessMain(int argc, char *argv[]) {
-    // See LCDebugLog.h. This is the multitask host process -- where
-    // AppSceneViewController's keyboard-focus-deferring retries and the
-    // ForceLandscapeMode letterbox logs actually happen.
+    // See LCDebugLog.h. This is the multitask host process -- where AppSceneViewController's keyboard-
+    // focus-deferring retries and the ForceLandscapeMode letterbox logs actually happen.
     LCDebugLogInstall(@"liveprocess");
     // Let NSExtensionContext initialize, once it's done it will call CFRunLoopStop
     CFRunLoopRun();

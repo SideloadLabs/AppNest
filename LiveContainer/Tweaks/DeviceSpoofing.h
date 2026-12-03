@@ -1,10 +1,5 @@
-//
-//  DeviceSpoofing.h
-//  LiveContainer
-//
-//  Device spoofing to prevent fingerprinting
-//  Extended for iOS 18.x and 26.x support
-//
+//  DeviceSpoofing.h LiveContainer  Device spoofing to prevent
+// fingerprinting Extended for iOS 18.x and 26.x support
 
 #ifndef DeviceSpoofing_h
 #define DeviceSpoofing_h
@@ -221,13 +216,11 @@ void LCSetAlbumBlacklistArray(NSArray<NSString *> *blacklist); // "<localId>-<ti
 void LCSetDeviceCheckSpoofingEnabled(BOOL enabled);  // DCDevice
 void LCSetAppAttestSpoofingEnabled(BOOL enabled);    // DCAppAttestService
 
-// Audio fingerprint spoofing - sample rate / latency (AVAudioSession)
-// Randomized once per process when device spoofing is active; no explicit
-// setters yet, mirrors the existing LCSpoofedAudioOutputVolume() pattern.
+// Audio fingerprint spoofing - sample rate / latency (AVAudioSession) Randomized once per
+// process when device spoofing is active; no explicit setters yet, mirrors the existing
 
-// Graphics fingerprint spoofing - GPU working set size / ray tracing (MTLDevice)
-// Randomized once per process when device spoofing is active; no explicit
-// setters yet, mirrors the existing GPU name spoofing pattern.
+// Graphics fingerprint spoofing - GPU working set size / ray tracing (MTLDevice) Randomized once per
+// process when device spoofing is active; no explicit setters yet, mirrors the existing GPU name
 
 // Random generation helpers
 NSString *LCGenerateRandomUUID(void);

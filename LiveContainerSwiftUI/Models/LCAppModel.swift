@@ -1370,35 +1370,14 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         hasher.combine(ObjectIdentifier(self))
     }
     
-    // Determines whether this launch should run in Force Landscape Mode
-    // (portrait-aspect letterbox, black bars on the sides) and writes the
-    // shared flags the guest-process hooks (and multitask window layout
-    // code) read at runtime. Applies in both single-app and multitask
-    // launches -- MultitaskManager.isMultitasking() can route even an
-    // ordinary tap through the multitask path whenever another app is
-    // already multitasking, so gating this on isMultitask made the toggle
-    // silently do nothing in that common case.
-    //
-    // Also records whether *this* launch is itself going through the
-    // multitask host (AppSceneViewController). That controller does its own
-    // Force Landscape Mode centering (it knows the actual tile bounds; the
-    // guest process doesn't), so the guest-side hooks use this flag to stay
-    // out of its way instead of re-letterboxing an already-correctly-
-    // letterboxed frame.
-    //
-    // Both flags are scoped per app (by bundle identifier) rather than
-    // written under one global key: multitasking can have several guest
-    // apps active simultaneously, each its own process/tile, and a single
-    // global flag would let one app's launch silently flip the setting for
-    // every other app already running elsewhere.
+    // Determines whether this launch should run in Force Landscape Mode (portrait-aspect letterbox, black bars on
+    // the sides) and writes the shared flags the guest-process hooks (and multitask window layout
     func syncLandscapeMode(isMultitask: Bool?) {
         let appId = appInfo.bundleIdentifier() ?? ""
         LCUtils.appGroupUserDefault.set(uiForceLandscapeMode, forKey: "LCForceLandscapeMode_\(appId)")
         LCUtils.appGroupUserDefault.set(isMultitask ?? false, forKey: "LCIsMultitaskLaunch_\(appId)")
-        // These are read by the guest process almost immediately after it spawns;
-        // make sure the write has actually propagated through the app-group
-        // suite before we hand off, rather than relying on the OS to flush it
-        // in time on its own.
+        // These are read by the guest process almost immediately after it spawns; make sure the write has actually
+        // propagated through the app-group suite before we hand off, rather than relying on the OS to
         LCUtils.appGroupUserDefault.synchronize()
     }
     
@@ -1584,9 +1563,8 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
                 isAppRunning = false
             }
         } catch {
-            // Ensure the running flag is cleared *before* control returns to the
-            // caller, so a retry right after a failed launch isn't silently
-            // swallowed by the isAppRunning guard at the top of this function.
+            // Ensure the running flag is cleared *before* control returns to the caller, so a retry right after a
+            // failed launch isn't silently swallowed by the isAppRunning guard at the top of this function.
             await MainActor.run {
                 isAppRunning = false
             }

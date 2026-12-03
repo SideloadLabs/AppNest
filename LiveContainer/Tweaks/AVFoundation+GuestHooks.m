@@ -1,9 +1,5 @@
-//
-//  AVFoundation+GuestHooks.m
-//  LiveContainer
-//
-//  Comprehensive camera spoofing with hierarchical hooks
-//
+//  AVFoundation+GuestHooks.m LiveContainer  Comprehensive
+// camera spoofing with hierarchical hooks
 
 #import "AVFoundation+GuestHooks.h"
 #import <Foundation/Foundation.h>
@@ -726,9 +722,8 @@ static BOOL isValidPixelFormat(OSType format) {
             return YES;
         case 875704438: // '420f' - YUV 4:2:0 full range  
             return YES;
-        // NOTE: Don't use the constants as they have the same values as the literals above
-        // case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: // Same as 875704438
-        // case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:  // Same as 875704422
+        // NOTE: Don't use the constants as they have the same values as the literals above case
+        // kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: // Same as 875704438 case
         default:
             NSLog(@"[LC] ⚠️ Unknown pixel format: %c%c%c%c (%u)", 
                   (format >> 24) & 0xFF, (format >> 16) & 0xFF, 
@@ -796,19 +791,16 @@ static CVPixelBufferRef createPixelBufferInFormat(CVPixelBufferRef sourceBuffer,
     return targetBuffer;
 }
 
-// Add this function right after the createPixelBufferInFormat function
-// static CVPixelBufferRef rotatePixelBufferToPortrait(CVPixelBufferRef sourceBuffer) {
-//     if (!sourceBuffer) return NULL;
+// Add this function right after the createPixelBufferInFormat function static CVPixelBufferRef
+// rotatePixelBufferToPortrait(CVPixelBufferRef sourceBuffer) { if (!sourceBuffer) return NULL
     
 //     size_t sourceWidth = CVPixelBufferGetWidth(sourceBuffer);
 //     size_t sourceHeight = CVPixelBufferGetHeight(sourceBuffer);
     
 //     NSLog(@"[LC] 🔄 fd: Input buffer %zux%zu", sourceWidth, sourceHeight);
     
-//     // CRITICAL FIX: Don't automatically assume rotation is needed
-//     // Let's check what the target resolution expects
-//     BOOL targetIsPortrait = (targetResolution.height > targetResolution.width);
-//     BOOL sourceIsPortrait = (sourceHeight > sourceWidth);
+// // CRITICAL FIX: Don't automatically assume rotation is needed // Let's check what the target resolution
+// expects BOOL targetIsPortrait = (targetResolution.height > targetResolution.width); BOOL
     
 //     NSLog(@"[LC] 🔄 fd: Target expects portrait: %@, Source is portrait: %@", 
 //           targetIsPortrait ? @"YES" : @"NO", sourceIsPortrait ? @"YES" : @"NO");
@@ -816,60 +808,33 @@ static CVPixelBufferRef createPixelBufferInFormat(CVPixelBufferRef sourceBuffer,
 //     // CRITICAL: Only rotate if source and target orientations don't match
 //     BOOL needsRotation = (targetIsPortrait != sourceIsPortrait);
     
-//     if (!needsRotation) {
-//         NSLog(@"[LC] 🔄 fd: No rotation needed - orientations match");
-//         CVPixelBufferRetain(sourceBuffer);
-//         return sourceBuffer;
-//     }
+// if (!needsRotation) { NSLog(@"[LC] 🔄 fd: No rotation needed - orientations
+// match"); CVPixelBufferRetain(sourceBuffer); return sourceBuffer; }
     
 //     NSLog(@"[LC] 🔄 fd: Rotating %zux%zu to match target orientation", sourceWidth, sourceHeight);
     
-//     // Create rotated buffer (swap dimensions)
-//     CVPixelBufferRef rotatedBuffer = NULL;
-//     NSDictionary *attributes = @{
-//         (NSString*)kCVPixelBufferCGImageCompatibilityKey: @YES,
-//         (NSString*)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES,
-//         (NSString*)kCVPixelBufferIOSurfacePropertiesKey: @{}
-//     };
+// // Create rotated buffer (swap dimensions) CVPixelBufferRef rotatedBuffer = NULL;
+// NSDictionary *attributes = @{ (NSString*)kCVPixelBufferCGImageCompatibilityKey: @YES,
     
-//     CVReturn status = CVPixelBufferCreate(kCFAllocatorDefault,
-//                                          sourceHeight, // Swap width/height for rotation
-//                                          sourceWidth,
-//                                          CVPixelBufferGetPixelFormatType(sourceBuffer),
-//                                          (__bridge CFDictionaryRef)attributes,
-//                                          &rotatedBuffer);
+// CVReturn status = CVPixelBufferCreate(kCFAllocatorDefault, sourceHeight, // Swap width/height
+// for rotation sourceWidth, CVPixelBufferGetPixelFormatType(sourceBuffer), (__bridge
     
-//     if (status != kCVReturnSuccess) {
-//         NSLog(@"[LC] ❌ fd: Failed to create rotated buffer: %d", status);
-//         return NULL;
-//     }
+// if (status != kCVReturnSuccess) { NSLog(@"[LC] ❌ fd: Failed to
+// create rotated buffer: %d", status); return NULL; }
     
-//     // CRITICAL: Hardware-level rotation using Core Image
-//     if (!sharedCIContext) {
-//         sharedCIContext = [CIContext contextWithOptions:nil];
-//     }
+// // CRITICAL: Hardware-level rotation using Core Image if
+// (!sharedCIContext) { sharedCIContext = [CIContext contextWithOptions:nil];
     
 //     CIImage *sourceImage = [CIImage imageWithCVPixelBuffer:sourceBuffer];
     
-//     // CRITICAL FIX: Determine correct rotation direction
-//     CGAffineTransform rotationTransform;
-//     CGAffineTransform translationTransform;
+// // CRITICAL FIX: Determine correct rotation direction CGAffineTransform
+// rotationTransform; CGAffineTransform translationTransform
     
-//     if (sourceIsPortrait && !targetIsPortrait) {
-//         // Source is portrait, target is landscape: rotate +90° (clockwise)
-//         rotationTransform = CGAffineTransformMakeRotation(M_PI_2);
-//         translationTransform = CGAffineTransformMakeTranslation(sourceHeight, 0);
-//         NSLog(@"[LC] 🔄 fd: Portrait to landscape (+90°)");
-//     } else {
-//         // Source is landscape, target is portrait: rotate -90° (counterclockwise)
-//         rotationTransform = CGAffineTransformMakeRotation(-M_PI_2);
-//         translationTransform = CGAffineTransformMakeTranslation(0, sourceWidth);
-//         NSLog(@"[LC] 🔄 fd: Landscape to portrait (-90°)");
-//     }
+// if (sourceIsPortrait && !targetIsPortrait) { // Source is portrait, target is landscape: rotate +90°
+// (clockwise) rotationTransform = CGAffineTransformMakeRotation(M_PI_2); translationTransform =
     
-//     // Combine transforms
-//     CGAffineTransform combinedTransform = CGAffineTransformConcat(rotationTransform, translationTransform);
-//     CIImage *rotatedCIImage = [sourceImage imageByApplyingTransform:combinedTransform];
+// // Combine transforms CGAffineTransform combinedTransform =
+// CGAffineTransformConcat(rotationTransform, translationTransform); CIImage *rotatedCIImage
     
 //     // Render to the rotated buffer
 //     [sharedCIContext render:rotatedCIImage toCVPixelBuffer:rotatedBuffer];
@@ -1485,23 +1450,13 @@ static void setupVideoSpoofingResources(void) {
 
 //pragma MARK: - Centralized Frame Manager (cj Pattern)
 
-// @interface GetFrame : NSObject
-// + (CMSampleBufferRef)getCurrentFrame:(CMSampleBufferRef)originalFrame preserveOrientation:(BOOL)preserve;
-// + (CVPixelBufferRef)getCurrentFramePixelBuffer:(OSType)requestedFormat;
-// + (void)setCurrentVideoPath:(NSString *)path;
-// + (UIWindow *)getKeyWindow;
-// @end
+// @interface GetFrame : NSObject +
+// (CMSampleBufferRef)getCurrentFrame:(CMSampleBufferRef)originalFrame
 
 @implementation GetFrame
 
-// Static variables
-// static NSString *currentVideoPath = nil;
-// static AVPlayer *frameExtractionPlayer = nil;
-// static AVPlayerItemVideoOutput *bgraOutput = nil;
-// static AVPlayerItemVideoOutput *yuv420vOutput = nil;
-// static AVPlayerItemVideoOutput *yuv420fOutput = nil;
-// static GetFrameKVOObserver *_kvoObserver = nil;
-// static BOOL playerIsReady = NO;
+// Static variables static NSString *currentVideoPath = nil; static AVPlayer *frameExtractionPlayer = nil;
+// static AVPlayerItemVideoOutput *bgraOutput = nil; static AVPlayerItemVideoOutput *yuv420vOutput
 
 // Add a simple frame cache at the top of GetFrame implementation
 static CVPixelBufferRef g_lastGoodFrame = NULL;
@@ -2222,70 +2177,21 @@ static NSDate *g_lastVideoModificationDate = nil;
     }
 }
 
-// old
-// + (UIWindow *)getKeyWindow {
-//     // Use modern UIWindowScene API for iOS 15+, fallback for older versions
-//     if (@available(iOS 15.0, *)) {
-//         NSSet<UIScene *> *connectedScenes = [UIApplication sharedApplication].connectedScenes;
-//         for (UIScene *scene in connectedScenes) {
-//             if ([scene isKindOfClass:[UIWindowScene class]]) {
-//                 UIWindowScene *windowScene = (UIWindowScene *)scene;
-//                 for (UIWindow *window in windowScene.windows) {
-//                     if (window.isKeyWindow) {
-//                         return window;
-//                     }
-//                 }
-//             }
-//         }
+// old + (UIWindow *)getKeyWindow { // Use modern UIWindowScene API for iOS 15+, fallback for older
+// versions if (@available(iOS 15.0, *)) { NSSet<UIScene *> *connectedScenes = [UIApplication
         
-//         // Fallback to first window if no key window found
-//         for (UIScene *scene in connectedScenes) {
-//             if ([scene isKindOfClass:[UIWindowScene class]]) {
-//                 UIWindowScene *windowScene = (UIWindowScene *)scene;
-//                 if (windowScene.windows.count > 0) {
-//                     return windowScene.windows.firstObject;
-//                 }
-//             }
-//         }
-//         return nil;
-//     } else {
-//         // iOS 14 and earlier
-//         #pragma clang diagnostic push
-//         #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-//         NSArray *windows = [[UIApplication sharedApplication] windows];
-//         for (UIWindow *window in windows) {
-//             if (window.isKeyWindow) {
-//                 return window;
-//             }
-//         }
-//         return windows.firstObject;
-//         #pragma clang diagnostic pop
-//     }
-// }
+// // Fallback to first window if no key window found for (UIScene *scene in connectedScenes) { if ([scene
+// isKindOfClass:[UIWindowScene class]]) { UIWindowScene *windowScene = (UIWindowScene *)scene; if
 
 
-// old
-// + (CMSampleBufferRef)getCurrentFrame:(CMSampleBufferRef)originalFrame preserveOrientation:(BOOL)preserve {
-//     if (!spoofCameraEnabled) {
-//         return originalFrame; // Pass through when disabled
-//     }
+// old + (CMSampleBufferRef)getCurrentFrame:(CMSampleBufferRef)originalFrame
+// preserveOrientation:(BOOL)preserve { if (!spoofCameraEnabled) { return originalFrame; // Pass through
     
-//     // Get spoofed frame
-//     CMSampleBufferRef spoofedFrame = createSpoofedSampleBuffer();
-//     if (!spoofedFrame) {
-//         return originalFrame; // Fallback to original
-//     }
+// // Get spoofed frame CMSampleBufferRef spoofedFrame = createSpoofedSampleBuffer();
+// if (!spoofedFrame) { return originalFrame; // Fallback to original }
     
-//     if (preserve) {
-//         // Return spoofed frame with ORIGINAL orientation context
-//         // This is key for photo capture where orientation must be preserved
-//         return spoofedFrame;
-//     } else {
-//         // Return spoofed frame with orientation processing
-//         // This might be for preview layers where transform is expected
-//         return spoofedFrame;
-//     }
-// }
+// if (preserve) { // Return spoofed frame with ORIGINAL orientation context // This is key for photo capture
+// where orientation must be preserved return spoofedFrame; } else { // Return spoofed frame
 
 + (void)createVideoFromImage:(UIImage *)sourceImage {
     NSLog(@"[LC] 🎬 Creating video from image: %.0fx%.0f", sourceImage.size.width, sourceImage.size.height);
@@ -2638,41 +2544,29 @@ static void initializePhotoCacheQueue(void) {
 
 // Debug logging:
 
-// In our photo caching function, we need to NOT apply any rotation
-// static void cachePhotoDataFromSampleBuffer(CMSampleBufferRef sampleBuffer) {
-//     @try {
-//         NSLog(@"[LC] 📷 fd: Caching photo data with hardware rotation");
+// In our photo caching function, we need to NOT apply any rotation static void
+// cachePhotoDataFromSampleBuffer(CMSampleBufferRef sampleBuffer) { @try { NSLog(@"[LC] 📷 fd: Caching
         
-//         // Get spoofed frame 
-//         CVPixelBufferRef spoofedPixelBuffer = [GetFrame getCurrentFramePixelBuffer:kCVPixelFormatType_32BGRA];
-//         if (!spoofedPixelBuffer) {
-//             NSLog(@"[LC] 📷 ❌ No spoofed pixel buffer available");
-//             return;
-//         }
+// // Get spoofed frame CVPixelBufferRef spoofedPixelBuffer = [GetFrame
+// getCurrentFramePixelBuffer:kCVPixelFormatType_32BGRA]; if (!spoofedPixelBuffer) { NSLog(@"[LC] 📷 ❌ No
         
 //         // Clean up existing cache
 //         cleanupPhotoCache();
         
-//         // CRITICAL: Apply fd's hardware rotation BEFORE creating CGImage
-//         CVPixelBufferRef portraitBuffer = rotatePixelBufferToPortrait(spoofedPixelBuffer);
-//         CVPixelBufferRelease(spoofedPixelBuffer);
+// // CRITICAL: Apply fd's hardware rotation BEFORE creating CGImage CVPixelBufferRef portraitBuffer =
+// rotatePixelBufferToPortrait(spoofedPixelBuffer); CVPixelBufferRelease(spoofedPixelBuffer)
         
-//         if (!portraitBuffer) {
-//             NSLog(@"[LC] 📷 ❌ Failed to rotate buffer to portrait");
-//             return;
-//         }
+// if (!portraitBuffer) { NSLog(@"[LC] 📷 ❌ Failed to
+// rotate buffer to portrait"); return; }
         
-//         // Store the properly oriented pixel buffer
-//         g_cachedPhotoPixelBuffer = portraitBuffer;
-//         CVPixelBufferRetain(g_cachedPhotoPixelBuffer);
+// // Store the properly oriented pixel buffer g_cachedPhotoPixelBuffer =
+// portraitBuffer; CVPixelBufferRetain(g_cachedPhotoPixelBuffer)
         
-//         // Create CGImage from the ALREADY ROTATED pixel buffer
-//         size_t width = CVPixelBufferGetWidth(portraitBuffer);
-//         size_t height = CVPixelBufferGetHeight(portraitBuffer);
+// // Create CGImage from the ALREADY ROTATED pixel buffer size_t width =
+// CVPixelBufferGetWidth(portraitBuffer); size_t height =
         
-//         CVPixelBufferLockBaseAddress(portraitBuffer, kCVPixelBufferLock_ReadOnly);
-//         void *baseAddress = CVPixelBufferGetBaseAddress(portraitBuffer);
-//         size_t bytesPerRow = CVPixelBufferGetBytesPerRow(portraitBuffer);
+// CVPixelBufferLockBaseAddress(portraitBuffer, kCVPixelBufferLock_ReadOnly); void
+// *baseAddress = CVPixelBufferGetBaseAddress(portraitBuffer); size_t bytesPerRow =
         
 //         NSData *pixelData = [NSData dataWithBytes:baseAddress length:bytesPerRow * height];
 //         CVPixelBufferUnlockBaseAddress(portraitBuffer, kCVPixelBufferLock_ReadOnly);
@@ -2686,85 +2580,37 @@ static void initializePhotoCacheQueue(void) {
 //         CGDataProviderRelease(dataProvider);
 //         CGColorSpaceRelease(colorSpace);
         
-//         // CRITICAL: Create JPEG with orientation = 1 (since pixels are already correctly oriented)
-//         if (g_cachedPhotoCGImage) {
-//             // Create UIImage with Up orientation (pixels are already correct)
-//             UIImage *uiImage = [UIImage imageWithCGImage:g_cachedPhotoCGImage 
-//                                                    scale:1.0 
-//                                              orientation:UIImageOrientationUp];
+// // CRITICAL: Create JPEG with orientation = 1 (since pixels are already correctly oriented) if
+// (g_cachedPhotoCGImage) { // Create UIImage with Up orientation (pixels are already correct) UIImage
             
 //             // Create base JPEG data 
 //             NSData *jpegData = UIImageJPEGRepresentation(uiImage, 1.0);
             
-//             if (jpegData) {
-//                 // Create iPhone metadata with FIXED orientation = 1
-//                 CGImageSourceRef imageSource = CGImageSourceCreateWithData((__bridge CFDataRef)jpegData, NULL);
-//                 if (imageSource) {
-//                     NSMutableData *newJpegData = [NSMutableData data];
-//                     CFStringRef jpegType;
-//                     if (@available(iOS 14.0, *)) {
-//                         jpegType = (__bridge CFStringRef)UTTypeJPEG.identifier;
-//                     } else {
-//                         #pragma clang diagnostic push
-//                         #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-//                         jpegType = kUTTypeJPEG;
-//                         #pragma clang diagnostic pop
-//                     }
+// if (jpegData) { // Create iPhone metadata with FIXED orientation = 1 CGImageSourceRef imageSource =
+// CGImageSourceCreateWithData((__bridge CFDataRef)jpegData, NULL); if (imageSource) { NSMutableData
                     
 //                     CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)newJpegData, jpegType, 1, NULL);
                     
-//                     if (destination) {
-//                         // Get current date for realistic timestamps
-//                         NSDateFormatter *exifDateFormatter = [[NSDateFormatter alloc] init];
-//                         [exifDateFormatter setDateFormat:@"yyyy:MM:dd HH:mm:ss"];
-//                         [exifDateFormatter setTimeZone:[NSTimeZone systemTimeZone]];
-//                         NSString *currentDateTime = [exifDateFormatter stringFromDate:[NSDate date]];
+// if (destination) { // Get current date for realistic timestamps NSDateFormatter *exifDateFormatter =
+// [[NSDateFormatter alloc] init]; [exifDateFormatter setDateFormat:@"yyyy:MM:dd HH:mm:ss"];
                         
-//                         // Get device model for realistic camera info
-//                         NSString *deviceModel = [[UIDevice currentDevice] model];
-//                         NSString *systemVersion = [[UIDevice currentDevice] systemVersion];
+// // Get device model for realistic camera info NSString *deviceModel = [[UIDevice
+// currentDevice] model]; NSString *systemVersion = [[UIDevice currentDevice] systemVersion]
                         
-//                         // Create comprehensive camera metadata like real iPhone photos
-//                         NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
-//                         NSMutableDictionary *tiffDict = [NSMutableDictionary dictionary];
-//                         NSMutableDictionary *exifDict = [NSMutableDictionary dictionary];
+// // Create comprehensive camera metadata like real iPhone photos NSMutableDictionary *metadata =
+// [NSMutableDictionary dictionary]; NSMutableDictionary *tiffDict = [NSMutableDictionary dictionary];
                         
-//                         // CRITICAL: Orientation = 1 because pixels are already correctly oriented
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFOrientation] = @1; // Up/Normal - pixels are correct
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFMake] = @"Apple";
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFModel] = deviceModel;
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFSoftware] = [NSString stringWithFormat:@"iOS %@", systemVersion];
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFDateTime] = currentDateTime;
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFXResolution] = @72;
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFYResolution] = @72;
-//                         tiffDict[(NSString*)kCGImagePropertyTIFFResolutionUnit] = @2;
+// // CRITICAL: Orientation = 1 because pixels are already correctly oriented
+// tiffDict[(NSString*)kCGImagePropertyTIFFOrientation] = @1; // Up/Normal - pixels are
                         
-//                         // EXIF metadata (camera-specific info)
-//                         exifDict[(NSString*)kCGImagePropertyExifPixelXDimension] = @(width);
-//                         exifDict[(NSString*)kCGImagePropertyExifPixelYDimension] = @(height);
-//                         exifDict[(NSString*)kCGImagePropertyExifColorSpace] = @1; // sRGB
-//                         exifDict[(NSString*)kCGImagePropertyExifDateTimeOriginal] = currentDateTime;
-//                         exifDict[(NSString*)kCGImagePropertyExifDateTimeDigitized] = currentDateTime;
+// // EXIF metadata (camera-specific info) exifDict[(NSString*)kCGImagePropertyExifPixelXDimension]
+// = @(width); exifDict[(NSString*)kCGImagePropertyExifPixelYDimension] = @(height);
                         
-//                         // Realistic camera settings
-//                         exifDict[(NSString*)kCGImagePropertyExifFNumber] = @1.8;
-//                         exifDict[(NSString*)kCGImagePropertyExifExposureTime] = @(1.0/60.0);
-//                         exifDict[(NSString*)kCGImagePropertyExifISOSpeedRatings] = @[@100];
-//                         exifDict[(NSString*)kCGImagePropertyExifFocalLength] = @4.25;
-//                         exifDict[(NSString*)kCGImagePropertyExifExposureMode] = @0;
-//                         exifDict[(NSString*)kCGImagePropertyExifWhiteBalance] = @0;
-//                         exifDict[(NSString*)kCGImagePropertyExifFlash] = @16;
-//                         exifDict[(NSString*)kCGImagePropertyExifMeteringMode] = @5;
-//                         exifDict[(NSString*)kCGImagePropertyExifSensingMethod] = @2;
-//                         exifDict[(NSString*)kCGImagePropertyExifSceneCaptureType] = @0;
+// // Realistic camera settings exifDict[(NSString*)kCGImagePropertyExifFNumber] = @1.8;
+// exifDict[(NSString*)kCGImagePropertyExifExposureTime] = @(1.0/60.0);
                         
-//                         // iPhone-specific EXIF data
-//                         if ([deviceModel containsString:@"iPhone"]) {
-//                             exifDict[(NSString*)kCGImagePropertyExifLensMake] = @"Apple";
-//                             exifDict[(NSString*)kCGImagePropertyExifLensModel] = [NSString stringWithFormat:@"%@ back camera 4.25mm f/1.8", deviceModel];
-//                             exifDict[(NSString*)kCGImagePropertyExifSubsecTimeOriginal] = @"000";
-//                             exifDict[(NSString*)kCGImagePropertyExifSubsecTimeDigitized] = @"000";
-//                         }
+// // iPhone-specific EXIF data if ([deviceModel containsString:@"iPhone"]) {
+// exifDict[(NSString*)kCGImagePropertyExifLensMake] = @"Apple";
                         
 //                         metadata[(NSString*)kCGImagePropertyTIFFDictionary] = tiffDict;
 //                         metadata[(NSString*)kCGImagePropertyExifDictionary] = exifDict;
@@ -2772,40 +2618,23 @@ static void initializePhotoCacheQueue(void) {
 //                         // Add the image with proper metadata
 //                         CGImageDestinationAddImage(destination, g_cachedPhotoCGImage, (__bridge CFDictionaryRef)metadata);
                         
-//                         if (CGImageDestinationFinalize(destination)) {
-//                             g_cachedPhotoJPEGData = [newJpegData copy];
-//                             NSLog(@"[LC] 📷 ✅ fd: Photo cache with hardware rotation created (%zuB)", g_cachedPhotoJPEGData.length);
-//                         } else {
-//                             g_cachedPhotoJPEGData = jpegData; // Fallback
-//                             NSLog(@"[LC] 📷 ⚠️ Using fallback JPEG");
-//                         }
+// if (CGImageDestinationFinalize(destination)) { g_cachedPhotoJPEGData = [newJpegData copy]; NSLog(@"[LC] 📷
+// ✅ fd: Photo cache with hardware rotation created (%zuB)", g_cachedPhotoJPEGData.length); }
                         
-//                         CFRelease(destination);
-//                     } else {
-//                         g_cachedPhotoJPEGData = jpegData; // Fallback
-//                     }
+// CFRelease(destination); } else {
+// g_cachedPhotoJPEGData = jpegData; // Fallback }
                     
-//                     CFRelease(imageSource);
-//                 } else {
-//                     g_cachedPhotoJPEGData = jpegData; // Fallback
-//                 }
-//             } else {
-//                 NSLog(@"[LC] 📷 ❌ Failed to create JPEG data");
-//             }
+// CFRelease(imageSource); } else { g_cachedPhotoJPEGData = jpegData; //
+// Fallback } } else { NSLog(@"[LC] 📷 ❌ Failed to create JPEG data"); }
             
-//             NSLog(@"[LC] 📷 ✅ fd: Photo cache updated with hardware rotation - CGIMG:%p, JPEG:%zuB", 
-//                   g_cachedPhotoCGImage, g_cachedPhotoJPEGData.length);
-//         } else {
-//             NSLog(@"[LC] 📷 ❌ Failed to create CGImage from rotated pixel buffer");
-//         }
+// NSLog(@"[LC] 📷 ✅ fd: Photo cache updated with hardware rotation - CGIMG:%p, JPEG:%zuB",
+// g_cachedPhotoCGImage, g_cachedPhotoJPEGData.length); } else { NSLog(@"[LC] 📷 ❌ Failed to create CGImage
         
 //         // Release the rotated buffer
 //         CVPixelBufferRelease(portraitBuffer);
         
-//     } @catch (NSException *exception) {
-//         NSLog(@"[LC] 📷 ❌ fd photo caching exception: %@", exception);
-//     }
-// }
+// } @catch (NSException *exception) { NSLog(@"[LC] 📷 ❌ fd
+// photo caching exception: %@", exception); } }
 
 static void cachePhotoDataFromSampleBuffer(CMSampleBufferRef sampleBuffer) {
     @try {
@@ -2933,10 +2762,8 @@ static void cachePhotoDataFromSampleBuffer(CMSampleBufferRef sampleBuffer) {
                   g_cachedPhotoPixelBuffer, g_cachedPhotoCGImage, g_cachedPhotoJPEGData.length);
         }
         
-        // g_cachedPhotoPixelBuffer (which is correctedPixelBuffer) will be released in cleanupPhotoCache.
-        // No need to release spoofedPixelBuffer here as it was already released after passing to correctPhotoRotation.
-        // No need to release originalSpoofedPixelBuffer explicitly here, it was released.
-        // No need to release correctedPixelBuffer here, as it's now g_cachedPhotoPixelBuffer and managed by the cache.
+        // g_cachedPhotoPixelBuffer (which is
+        // correctedPixelBuffer) will be released in
 
     } @catch (NSException *exception) {
         NSLog(@"[LC] 📷 ❌ Photo caching exception with rotation: %@", exception);
@@ -4537,33 +4364,23 @@ static const void *SpoofDisplayTimerKey = &SpoofDisplayTimerKey;
     }
 }
 
-// session to NIL (preview bluescreen)
-// - (void)lc_setSession:(AVCaptureSession *)session {
-//     NSLog(@"[LC] 📺 L5: PreviewLayer setSession called - session: %p", session);
+// session to NIL (preview bluescreen) - (void)lc_setSession:(AVCaptureSession *)session {
+// NSLog(@"[LC] 📺 L5: PreviewLayer setSession called - session: %p", session)
 
 //     // Always call the original method first
 //     [self lc_setSession:session];
 
-//     if (spoofCameraEnabled) {
-//         if (session) {
-//             // A session is being set. This is our cue to start the spoof.
+// if (spoofCameraEnabled) { if (session) { // A session is
+// being set. This is our cue to start the spoof.
             
-//             // 1. Hide the original preview content to prevent the real camera feed from showing.
-//             // By setting the session to nil on the original implementation, we disconnect it from the live feed.
-//             // This is safer than hiding the layer, which might interfere with app layout logic.
-//             // [super setSession:nil];
-//             [self lc_setSession:nil];
-//             self.backgroundColor = [UIColor blackColor].CGColor; // Show a black background
+// // 1. Hide the original preview content to prevent
+// the real camera feed from showing.
 
 //             // 2. Start our robust preview feed.
 //             [self startRobustSpoofedPreview];
 
-//         } else {
-//             // The session is being set to nil (e.g., view is disappearing). Clean up our resources.
-//             [self stopRobustSpoofedPreview];
-//         }
-//     }
-// }
+// } else { // The session is being set to nil (e.g., view
+// is disappearing). Clean up our resources.
 
 - (void)startRobustSpoofedPreview {
     // Clean up any existing spoof first

@@ -8,7 +8,6 @@
 import SwiftUI
 
 
-//⭐️⭐️⭐️
 struct ToolbarModePicker: View {
     
    
@@ -75,7 +74,6 @@ struct ToolbarModePicker: View {
 }
 
 
-//⭐️⭐️⭐️
 @available(iOS 16.0, *)
 struct ControlMenuContent: View {
     let app: DockAppModel
@@ -204,12 +202,9 @@ struct LCMultitaskSettingView: View {
                             Text("lc.settings.restartTerminatedApp".loc)
                         }
                     }
-                    //⭐️⭐️⭐️⤵️
                     ToolbarModePicker()
-                    //⭐️⭐️⭐️⤴️
-                    //Toggle(isOn: $bottomWindowBar) {
-                        //Text("lc.settings.bottomWindowBar".loc)
-                    //}
+                    // Toggle(isOn: $bottomWindowBar) {
+                    // Text("lc.settings.bottomWindowBar".loc) }
                     Toggle(isOn: $overlayMode) {
                         Text("lc.settings.overlayMode".loc)
                     }

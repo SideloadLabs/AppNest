@@ -340,9 +340,8 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     private func iconURL(for appURL: URL, appInfo: [String: Any]) -> URL? {
-        // "LCCustomIcon" mirrors LCCustomIconName in LCAppInfo. An imported icon
-        // is stored here and survives an icon-cache clear, so prefer it directly;
-        // alternate bundle icons fall through to the caches the main app writes.
+        // "LCCustomIcon" mirrors LCCustomIconName in LCAppInfo. An imported icon is stored here and survives an
+        // icon-cache clear, so prefer it directly; alternate bundle icons fall through to the caches the
         if appInfo["customIconName"] as? String == "LCCustomIcon" {
             let customIconURL = appURL.appendingPathComponent("LCCustomIcon.png")
             if FileManager.default.fileExists(atPath: customIconURL.path) {

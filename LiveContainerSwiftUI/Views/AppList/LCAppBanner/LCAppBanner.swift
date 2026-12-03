@@ -1,11 +1,5 @@
-//
-//  LCAppBanner.swift
-//  LiveContainerSwiftUI
-//
-//  Public entry point. Renders either the pure-SwiftUI grid icon or the
-//  UIKit-backed list banner (LCAppBannerViewController), and owns the
-//  sheets/alerts driven by LCAppBannerActions.
-//
+//  LCAppBanner.swift LiveContainerSwiftUI  Public entry point. Renders either the pure-SwiftUI grid icon or
+// the UIKit-backed list banner (LCAppBannerViewController), and owns the sheets/alerts driven
 
 import Foundation
 import SwiftUI

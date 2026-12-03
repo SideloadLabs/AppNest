@@ -1,9 +1,5 @@
-//
-//  LCTweakManagementView.swift
-//  LiveContainerSwiftUI
-//
-//  Fork-only tweak management workflow. Keep this separate from the upstream
-//  LCTweakFolderView so upstream tweak-screen changes remain easy to merge.
+//  LCTweakManagementView.swift LiveContainerSwiftUI  Fork-only tweak management workflow. Keep this separate
+// from the upstream LCTweakFolderView so upstream tweak-screen changes remain easy to merge.
 
 import Foundation
 import SwiftUI
@@ -562,10 +558,8 @@ private struct LCTweakDestinationView: View {
     }
 }
 
-// Renamed from LCTweaksCopyDestinationView to avoid colliding with the
-// existing LCTweaksCopyDestinationView in LCTweaksView.swift, which the
-// current app-export/binary-export-to-tweaks flow (LCAppBannerActions)
-// already depends on.
+// Renamed from LCTweaksCopyDestinationView to avoid colliding with the existing
+// LCTweaksCopyDestinationView in LCTweaksView.swift, which the current app-export/binary-export-to-
 struct LCTweakManagementCopyDestinationView: View {
     let onClose: () -> Void
     let onCopyHere: (URL) -> Void

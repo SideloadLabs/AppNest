@@ -1,12 +1,5 @@
-//
-//  LCAppBannerActions.swift
-//  LiveContainerSwiftUI
-//
-//  Holds all business logic for a single app banner (run, uninstall, clone,
-//  export, context menu, etc.) so it can be shared between the grid
-//  (pure SwiftUI) and list (UIKit-backed) rendering modes without
-//  duplicating ~900 lines of logic in two places.
-//
+//  LCAppBannerActions.swift LiveContainerSwiftUI  Holds all business logic for a single app banner (run,
+// uninstall, clone, export, context menu, etc.) so it can be shared between the grid (pure
 
 import Foundation
 import SwiftUI

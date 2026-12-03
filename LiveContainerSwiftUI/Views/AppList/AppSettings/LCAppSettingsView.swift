@@ -1914,23 +1914,8 @@ struct LCAppSettingsView: View {
     }
     
     var body: some View {
-        // NOTE: Previously this was split across three chained computed properties
-        // (settingsFormBase → settingsFormAlerts → settingsForm), which caused SwiftUI's
-        // attribute-graph / Swift type-metadata resolver to blow the thread stack on iOS 26+
-        // (crash: EXC_BAD_ACCESS KERN_PROTECTION_FAILURE hitting the Stack Guard region from
-        // Form.init → swift_getTypeByMangledName recursion).
-        // Fix: flatten all modifiers directly onto the Form so SwiftUI sees a single concrete
-        // type rather than a deeply-nested modifier chain.
-        // Each section is wrapped in AnyView to erase the concrete SwiftUI type.
-        // Without this, the Swift runtime's TypeDecoder recurses deeply enough on iOS 26+
-        // to overflow the thread stack when instantiating the Form's generic content type
-        // (crash: KERN_PROTECTION_FAILURE hitting Stack Guard from swift_getTypeByMangledName).
-        //
-        // The same issue reappears one level up: chaining every .alert/.textFieldAlert/.sheet
-        // modifier directly onto the Form makes `body` one giant expression, which is exactly
-        // what blew past the type-checker's time budget once the URL-scheme alert was added
-        // ("unable to type-check this expression in reasonable time"). Fix is the same idea:
-        // break it into AnyView-erased stages so each modifier group is its own expression.
+        // NOTE: Previously this was split across three chained computed properties (settingsFormBase →
+        // settingsFormAlerts → settingsForm), which caused SwiftUI's attribute-graph / Swift type-metadata resolver
         let baseForm = AnyView(
             Form {
                 AnyView(settingsTopSections)
@@ -2286,9 +2271,8 @@ struct LCAppSettingsView: View {
             
             
             if sharedModel.developerMode {
-                // AnyView erases each section's concrete type so the Form's @ViewBuilder
-                // doesn't accumulate an unboundedly-deep generic type — which overflows the
-                // Swift runtime's TypeDecoder stack on iOS 26+ (KERN_PROTECTION_FAILURE / SIGSEGV).
+                // AnyView erases each section's concrete type so the Form's @ViewBuilder doesn't accumulate an
+                // unboundedly-deep generic type — which overflows the Swift runtime's TypeDecoder stack on iOS 26+
 
                 // MARK: GPS Settings init
                 AnyView(GPSSettingsSection(
@@ -2451,7 +2435,7 @@ struct LCAppSettingsView: View {
             } header: {
                 Text("Device Mode")
             } footer: {
-               Text("For portrait-only apps: runs at a smaller, portrait-shaped size with black borders on the sides instead of filling the whole landscape screen.")
+               Text("For portrait-only apps: runs at a smaller, portrait-shaped size with black borders on the sides.")
             }
 
             if #available(iOS 16.0, *) {
@@ -5864,7 +5848,7 @@ struct CameraVideoPickerView: View {
                     
                     // Add transform info if video is transformed
                     if path.contains("_transformed") {
-                        videoInfo += "\n✨ Processed"
+                        videoInfo += "\n Processed"
                     }
                     
                 } else {

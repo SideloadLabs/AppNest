@@ -1,13 +1,5 @@
-//
-//  LCDebugLogView.swift
-//  LiveContainerSwiftUI
-//
-//  Lists and shows the on-device log files written by LCDebugLogInstall()
-//  (see LCDebugLog.h) -- one file per process ("host", "guest",
-//  "liveprocess") -- so NSLog output (including the existing
-//  "[ForceLandscapeMode] ..." / "[AppNest] ..." diagnostic lines) can be
-//  read and shared without a Mac or Console.app.
-//
+//  LCDebugLogView.swift LiveContainerSwiftUI  Lists and shows the on-device log files written by
+// LCDebugLogInstall() (see LCDebugLog.h) -- one file per process ("host", "guest", "liveprocess") -- so
 
 import SwiftUI
 import UIKit
@@ -58,9 +50,8 @@ private func lcClearAllLogFiles() {
     }
 }
 
-// Thin wrapper so a plain file URL can be handed to the system share sheet
-// (AirDrop / Files / Messages / Mail / etc.) -- this is the actual path to
-// getting the log off the device without a cable or Console.app.
+// Thin wrapper so a plain file URL can be handed to the system share sheet (AirDrop / Files / Messages /
+// Mail / etc.) -- this is the actual path to getting the log off the device without a cable or
 private struct LCActivityView: UIViewControllerRepresentable {
     let activityItems: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -101,9 +92,8 @@ struct LCDebugLogDetailView: View {
             LCActivityView(activityItems: [file.url])
         }
         .onAppear {
-            // Tail only, so a multi-megabyte log doesn't stall the UI --
-            // the file itself is unaffected, and Share always sends the
-            // whole thing.
+            // Tail only, so a multi-megabyte log doesn't stall the UI -- the file
+            // itself is unaffected, and Share always sends the whole thing.
             let maxBytes = 200 * 1024
             guard let handle = try? FileHandle(forReadingFrom: file.url) else { return }
             defer { try? handle.close() }
@@ -155,7 +145,8 @@ struct LCDebugLogView: View {
                 .disabled(files.isEmpty)
             }
         }
-        .confirmationDialog("Clear all debug logs?", isPresented: $showClearAllConfirm, titleVisibility: .visible) {
+        // .alert (centered) rather than .confirmationDialog: with the iPad sidebar the dialog popover anchored to the wrong spot.
+        .alert("Clear all debug logs?", isPresented: $showClearAllConfirm) {
             Button("Clear All", role: .destructive) {
                 lcClearAllLogFiles()
                 files = lcListDebugLogFiles()

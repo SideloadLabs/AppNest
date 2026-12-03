@@ -1,9 +1,5 @@
-//
-//  AVFoundation+GuestHooks.h
-//  LiveContainer
-//
-//  Camera spoofing hooks header
-//
+//  AVFoundation+GuestHooks.h LiveContainer
+// Camera spoofing hooks header
 
 #ifndef AVFoundation_GuestHooks_h
 #define AVFoundation_GuestHooks_h

@@ -163,13 +163,8 @@ static NSString *gContainerTweakPath = nil;
 static NSString *gGlobalTweakPath = nil;
 static NSString *gTweakFolderName = nil;
 
-// Thread-local storage for per-tweak resource path
-// NOTE: __thread storage cannot hold an ARC-strong object (Clang cannot emit a
-// static initializer for a thread-local with non-trivial ownership), so this is
-// declared __unsafe_unretained. This is safe because every assignment site keeps
-// a strong reference to the same string alive on the stack (tweakResourceBasePath /
-// previousTweakResourcePath in loadTweakAtURL) for the entire duration during which
-// this thread-local is read, so it never dangles.
+// Thread-local storage for per-tweak resource path NOTE: __thread storage cannot hold an ARC-strong object
+// (Clang cannot emit a static initializer for a thread-local with non-trivial ownership), so
 static __thread NSString *__unsafe_unretained gCurrentTweakResourcePath = nil;
 
 static BOOL stringMatchesPattern(NSString *value, NSString *pattern) {
@@ -250,9 +245,8 @@ static NSString *loadTweakAtURL(NSURL *url, NSString *sourceContext) {
         return nil;
     }
     
-    // Determine the tweak's resource base path
-    // The tweak is at something like .../Tweaks/<folder>/<tweak.dylib> or .../Tweaks/<folder>/<tweak.framework>
-    // The resource base should be .../Tweaks/<folder>/
+    // Determine the tweak's resource base path The tweak is at something like .../Tweaks/<folder>/<tweak.dylib>
+    // or .../Tweaks/<folder>/<tweak.framework> The resource base should be .../Tweaks/<folder>/
     NSString *tweakResourceBasePath = nil;
     NSURL *tweakFolderURL = [url URLByDeletingLastPathComponent];
     // If it's a .framework, go up one more level
@@ -302,12 +296,8 @@ static NSString *loadTweakAtURL(NSURL *url, NSString *sourceContext) {
 }
 
 static void loadTweaksRecursively(NSURL *folderURL, NSURL *rootFolderURL, NSMutableArray *errors) {
-    // Skip dotfiles -- in particular ".jbroot" (the symlink DebImporter.swift places next
-    // to every deb-imported dylib/framework pointing at the shared ".lc_shared_jbroot"
-    // mirror) and ".lc_shared_jbroot" itself. Since NSURLIsDirectoryKey follows symlinks, a
-    // symlink-to-directory reports YES there, so without this we'd recurse into
-    // .lc_shared_jbroot and re-dlopen every mirrored framework from every other
-    // currently-imported tweak a second time through it.
+    // Skip dotfiles -- in particular ".jbroot" (the symlink DebImporter.swift places next to every deb-imported
+    // dylib/framework pointing at the shared ".lc_shared_jbroot" mirror) and ".lc_shared_jbroot"
     NSArray<NSURL *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folderURL includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
     for (NSURL *fileURL in items) {
         NSString *name = fileURL.lastPathComponent;
@@ -640,10 +630,8 @@ static char* hook_realpath(const char *path, char *resolved_path) {
 }
 
 static void installCFileHooks(void) {
-    // Hook C file functions using litehook. litehook_rebind_symbol's 4th
-    // parameter is an exceptionFilter callback (bool(*)(const mach_header_u*)),
-    // not an out-parameter for the original implementation — grab the real
-    // implementation via dlsym before installing each global rebind.
+    // Hook C file functions using litehook. litehook_rebind_symbol's 4th parameter is an exceptionFilter
+    // callback (bool(*)(const mach_header_u*)), not an out-parameter for the original implementation —
     orig_open = dlsym(RTLD_DEFAULT, "open");
     orig_openat = dlsym(RTLD_DEFAULT, "openat");
     orig_stat = dlsym(RTLD_DEFAULT, "stat");
@@ -667,9 +655,8 @@ static void installCFileHooks(void) {
 
  __attribute__((constructor))
 static void TweakLoaderConstructor() {
-    // As early as possible -- before AppNest's own hooks and before any
-    // third-party tweak (e.g. a game's own cheat/mod dylib) gets a chance to
-    // install anything -- see LCDebugLog.h.
+    // As early as possible -- before AppNest's own hooks and before any third-party tweak (e.g. a
+    // game's own cheat/mod dylib) gets a chance to install anything -- see LCDebugLog.h.
     LCDebugLogInstall(@"guest");
     NSDictionary *guestContainerInfo = [NSUserDefaults guestContainerInfo];
     strictTestModeEnabled = [guestContainerInfo[@"strictTestMode"] boolValue];
@@ -729,9 +716,8 @@ static void TweakLoaderConstructor() {
         return;
     }
 
-    // Rewrite the absolute paths deb-imported tweaks use to find their own bundles/frameworks
-    // (e.g. /Library/Application Support/Foo.bundle) to wherever DebImporter actually put them,
-    // before any tweak dylib is dlopen'd and can go looking for them.
+    // Rewrite the absolute paths deb-imported tweaks use to
+    // find their own bundles/frameworks (e.g.
     NSString *selectedTweakFolderPath = tweakFolderName.length > 0 ? (gContainerTweakPath ?: [globalTweakFolder stringByAppendingPathComponent:tweakFolderName]) : nil;
     DebPathRedirectInit(globalTweakFolder, selectedTweakFolderPath);
 

@@ -53,28 +53,8 @@ struct dyld_all_image_infos *_alt_dyld_get_all_image_infos(void) {
     return result;
 }
 
-// static void insertDylibCommand(uint32_t cmd, const char *path, struct mach_header_64 *header) {
-//     const char *name = cmd==LC_ID_DYLIB ? basename((char *)path) : path;
-//     struct dylib_command *dylib;
-//     size_t cmdsize = sizeof(struct dylib_command) + rnd32((uint32_t)strlen(name) + 1, 8);
-//     if (cmd == LC_ID_DYLIB) {
-//         // Make this the first load command on the list (like dylibify does), or some UE3 games may break
-//         dylib = (struct dylib_command *)(sizeof(struct mach_header_64) + (uintptr_t)header);
-//         memmove((void *)((uintptr_t)dylib + cmdsize), (void *)dylib, header->sizeofcmds);
-//         bzero(dylib, cmdsize);
-//     } else {
-//         dylib = (struct dylib_command *)(sizeof(struct mach_header_64) + (void *)header+header->sizeofcmds);
-//     }
-//     dylib->cmd = cmd;
-//     dylib->cmdsize = cmdsize;
-//     dylib->dylib.name.offset = sizeof(struct dylib_command);
-//     dylib->dylib.compatibility_version = 0x10000;
-//     dylib->dylib.current_version = 0x10000;
-//     dylib->dylib.timestamp = 2;
-//     strncpy((void *)dylib + dylib->dylib.name.offset, name, strlen(name));
-//     header->ncmds++;
-//     header->sizeofcmds += dylib->cmdsize;
-// }
+// static void insertDylibCommand(uint32_t cmd, const char *path, struct
+// mach_header_64 *header) { const char *name = cmd==LC_ID_DYLIB ?
 static void insertDylibCommand(uint32_t cmd, const char *path, struct mach_header_64 *header) {
     const char *name = cmd==LC_ID_DYLIB ? basename((char *)path) : path;
     struct dylib_command *dylib;
@@ -136,15 +116,8 @@ static void insertRPathCommand(const char *path, struct mach_header_64 *header) 
 void LCPatchAddRPath(const char *path, struct mach_header_64 *header) {
     insertRPathCommand("@executable_path/../../Tweaks", header);
     insertRPathCommand("@loader_path", header);
-    // Lets a tweak's "@rpath/Foo.framework/Foo" find Foo.framework even when it was
-    // installed by a *different* deb-imported tweak (each deb-imported tweak's own
-    // resources live nested under its own subfolder, e.g. Tweaks/OtherTweak/Library/
-    // Frameworks/Foo.framework, which the plain "Tweaks" rpath above can't see into).
-    // DebImporter.swift maintains <destination>/.lc_shared_jbroot as a flat mirror --
-    // symlinks keyed by each resource's original absolute path -- of every framework/
-    // dylib across every currently-imported tweak in that same folder, rebuilt each time
-    // any tweak is (re)imported. See DebImporter.swift's rebuildSharedJbroot for the
-    // corresponding write side.
+    // Lets a tweak's "@rpath/Foo.framework/Foo" find Foo.framework even when it was installed by a
+    // *different* deb-imported tweak (each deb-imported tweak's own resources live nested under its own
     insertRPathCommand("@executable_path/../../Tweaks/.lc_shared_jbroot", header);
 }
 
@@ -234,18 +207,8 @@ int LCPatchExecSlice(const char *path, struct mach_header_64 *header, bool doInj
         }
     }
 
-    // if (dylibLoaderCommand) {
-    //     dylibLoaderCommand->cmd = doInject ? LC_LOAD_DYLIB : 0x114514;
-    //     strcpy((void *)dylibLoaderCommand + dylibLoaderCommand->dylib.name.offset, doInject ? tweakLoaderPath : libCppPath);
-    // } else  {
-    //     if (freeLoadCommandCountLeft >= tweakLoaderLoadDylibCmdSize) {
-    //         freeLoadCommandCountLeft -= tweakLoaderLoadDylibCmdSize;
-    //         insertDylibCommand(doInject ? LC_LOAD_DYLIB : 0x114514, doInject ? tweakLoaderPath : libCppPath, header);
-    //     } else {
-    //         // Not enough free space of injection tweak loader!
-    //         ans |= PATCH_EXEC_RESULT_NO_SPACE_FOR_TWEAKLOADER;
-    //     }
-    // }
+    // if (dylibLoaderCommand) { dylibLoaderCommand->cmd = doInject ? LC_LOAD_DYLIB : 0x114514;
+    // strcpy((void *)dylibLoaderCommand + dylibLoaderCommand->dylib.name.offset, doInject ?
     if (dylibLoaderCommand) {
         dylibLoaderCommand->cmd = doInject ? LC_LOAD_DYLIB : 0x114514;
         
@@ -554,7 +517,6 @@ struct ui_CS_SuperBlob {
     uint32_t length;                /* total length of SuperBlob */
     uint32_t count;                    /* number of index entries following */
     //CS_BlobIndex index[];            /* (count) entries */
-    /* followed by Blobs in no particular order as indicated by offsets in index */
 };
 
 struct ui_CS_blob {

@@ -73,6 +73,15 @@ struct LCTabView: View {
                         }
                         .tag(LCTabIdentifier.settings)
                 }
+                // Full iPad UI: on iPad (iOS 18+) tabs live in a sidebar next to the content instead of a
+                // floating bottom bar. iPhone keeps the bottom tab bar.
+                .apply {
+                    if #available(iOS 18.0, *), UIDevice.current.model.hasPrefix("iPad") {
+                        $0.tabViewStyle(.sidebarAdaptable)
+                    } else {
+                        $0
+                    }
+                }
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
@@ -144,9 +153,8 @@ struct LCTabView: View {
         }
         .apply {
             if #available(iOS 16.0, *) {
-                // Only hide tab bar when inside app settings, NOT during multiselect.
-                // Hiding during multiselect causes SwiftUI to misalign toolbar button
-                // hit-test rects, making trash/lock buttons unresponsive.
+                // Only hide tab bar when inside app settings, NOT during multiselect. Hiding during multiselect causes
+                // SwiftUI to misalign toolbar button hit-test rects, making trash/lock buttons unresponsive.
                 $0.toolbar(sharedModel.isInAppSettings ? .hidden : .visible, for: .tabBar)
             } else {
                 $0
@@ -175,9 +183,8 @@ struct LCTabView: View {
             case "livecontainer-launch", "install", "open-web-page", "open-url":
                 sharedModel.selectedTab = .apps
             case "livecontainer-relaunch":
-                // Guest app pressed the exit button (non-multitask mode). LC is now
-                // in the foreground with `selected` already cleared by LCBootstrap.
-                // Just land on the apps tab — no deep-link processing needed.
+                // Guest app pressed the exit button (non-multitask mode). LC is now in the
+                // foreground with `selected` already cleared by LCBootstrap.
                 sharedModel.selectedTab = .apps
                 return
             case "certificate":
