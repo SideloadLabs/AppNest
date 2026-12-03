@@ -381,7 +381,7 @@ static void Real_UIKitGuestHooksInit(void) {
         swizzle(UIWindow.class, @selector(setAutorotates:forceUpdateInterfaceOrientation:), @selector(hook_setAutorotates:forceUpdateInterfaceOrientation:));
     }
 
-    if(@available(iOS 17.0, *)) {
+    if(NSUserDefaults.isLiveProcess) if(@available(iOS 17.0, *)) {
         // Previously gated to isLiveProcess (multitask) only. The
         // LiveProcessHandler/XPC visibility calls inside hook_startConnection
         // and hook_focusApplicationWithProcessIdentifier:... safely no-op via

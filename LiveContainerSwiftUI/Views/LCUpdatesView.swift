@@ -16,6 +16,8 @@ import SwiftUI
 
 struct LCUpdatesView: View {
     @EnvironmentObject private var sharedModel: SharedModel
+    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) private var appGridShowLabels = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     // ── Internal model ────────────────────────────────────────────────────────
@@ -129,7 +131,27 @@ struct LCUpdatesView: View {
                         .frame(maxWidth: .infinity, minHeight: 300)
 
                     } else {
-                        // One column on iPhone; adaptive multi-column grid at regular width (iPad).
+                        if interfaceStyle == .grid {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: appGridShowLabels ? 90 : 92), spacing: appGridShowLabels ? 20 : 18)], spacing: appGridShowLabels ? 32 : 22) {
+                                ForEach(updateEntries) { entry in
+                                    LCStoreGridTile(title: entry.app.appInfo.displayName() ?? "", showLabels: appGridShowLabels, badge: entry.newVersion.version) {
+                                        if isMultiSelectMode {
+                                            if selectedEntryIds.contains(entry.id) { selectedEntryIds.remove(entry.id) } else { selectedEntryIds.insert(entry.id) }
+                                        } else {
+                                            queueUpdate(entry: entry)
+                                        }
+                                    } icon: {
+                                        IconImageView(icon: entry.app.appInfo.iconIsDarkIcon(LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")))
+                                            .opacity(isMultiSelectMode && !selectedEntryIds.contains(entry.id) ? 0.5 : 1)
+                                    }
+                                    .contextMenu {
+                                        Button("lc.common.update".loc) { queueUpdate(entry: entry) }
+                                        Button(role: .destructive) { ignoreConfirmEntry = entry } label: { Text("lc.updates.ignoreThisUpdate".loc) }
+                                    }
+                                }
+                            }
+                            .padding().padding(.bottom, 80)
+                        } else {
                         LazyVGrid(columns: horizontalSizeClass == .regular ? [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)] : [GridItem(.flexible())], spacing: 8) {
                             ForEach(updateEntries) { entry in
                                 let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
@@ -160,6 +182,7 @@ struct LCUpdatesView: View {
                         .padding()
                         // Extra bottom padding so the tray doesn't cover the last banner
                         .padding(.bottom, 80)
+                        }
                     }
                 }
                 .navigationTitle("lc.tabView.updates".loc)
@@ -454,6 +477,7 @@ private struct UpdatesToolbarModifier: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
+                ToolbarItem(placement: .topBarTrailing) { LCInterfaceStyleToggle() }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }
@@ -478,6 +502,7 @@ private struct UpdatesToolbarModifier: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     UpdatesLeadingToolbarButton(isMultiSelectMode: $isMultiSelectMode, selectedEntryIds: $selectedEntryIds, sharedModel: sharedModel)
                 }
+                ToolbarItem(placement: .topBarTrailing) { LCInterfaceStyleToggle() }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpdatesIgnoreSelectedButton(show: isMultiSelectMode, isEmpty: selectedEntryIds.isEmpty, action: onIgnoreSelected)
                 }

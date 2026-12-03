@@ -835,6 +835,8 @@ private struct LCSourceCompactRow: View {
 /// source, the combined "All Repositories" view. Replaces the old inline expand-in-place list.
 private struct LCSourceDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) private var appGridShowLabels = false
     let items: [AltStoreSourcesViewModel.SourceItem]
     @ObservedObject var viewModel: AltStoreSourcesViewModel
     let onInstall: (AltStoreSourceApp) -> Void
@@ -948,6 +950,22 @@ private struct LCSourceDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding([.horizontal, .top])
                     }
+                    if interfaceStyle == .grid {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: appGridShowLabels ? 90 : 92), spacing: appGridShowLabels ? 20 : 18)], spacing: appGridShowLabels ? 32 : 22) {
+                            ForEach(filteredApps) { resolved in
+                                LCStoreGridTile(title: resolved.app.name, showLabels: appGridShowLabels) {
+                                    if installedAppAction == "run", let inst = installedApp(forBundleIdentifier: resolved.app.bundleIdentifier) {
+                                        runInstalledApp(inst)
+                                    } else {
+                                        onInstall(resolved.app)
+                                    }
+                                } icon: {
+                                    SourceIconView(url: resolved.app.iconURL)
+                                }
+                            }
+                        }
+                        .padding()
+                    } else {
                     LazyVGrid(columns: horizontalSizeClass == .regular ? [GridItem(.adaptive(minimum: 380), spacing: 12, alignment: .top)] : [GridItem(.flexible())], spacing: 12) {
                         ForEach(filteredApps) { resolved in
                             VStack(alignment: .leading, spacing: 4) {
@@ -969,6 +987,7 @@ private struct LCSourceDetailView: View {
                         }
                     }
                     .padding()
+                    }
                 }
             }
         }
@@ -976,6 +995,7 @@ private struct LCSourceDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: Text("lc.sources.searchApps".loc))
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { LCInterfaceStyleToggle() }
             ToolbarItem(placement: .topBarTrailing) {
                 if isAnyLoading {
                     ProgressView()
@@ -1302,6 +1322,49 @@ private struct LCSourceAppBanner: View {
         .background {
             RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
                 .fill(backgroundColor)
+        }
+    }
+}
+
+/// Grid tile matching the Apps tab grid (icon, optional label, tap action).
+struct LCStoreGridTile<Icon: View>: View {
+    let title: String
+    let showLabels: Bool
+    var badge: String? = nil
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                icon()
+                    .frame(width: showLabels ? 72 : 84, height: showLabels ? 72 : 84)
+                    .clipShape(RoundedRectangle(cornerRadius: (showLabels ? 72 : 84) * 0.2667))
+                    .overlay(alignment: .topTrailing) {
+                        if let badge {
+                            Text(badge).font(.system(size: 10, weight: .bold)).foregroundColor(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.accentColor)).offset(x: 6, y: -6)
+                        }
+                    }
+                if showLabels {
+                    Text(title).font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.center)
+                        .foregroundColor(.primary).frame(width: 90, height: 34, alignment: .top)
+                }
+            }
+            .frame(width: showLabels ? 90 : 92, height: showLabels ? 112 : 92, alignment: .top)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Toolbar button toggling the shared Apps list/grid style.
+struct LCInterfaceStyleToggle: View {
+    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var style: LCAppListInterfaceStyle = .list
+    var body: some View {
+        Button {
+            style = style == .grid ? .list : .grid
+        } label: {
+            Image(systemName: style == .grid ? "list.bullet" : "square.grid.2x2")
         }
     }
 }
