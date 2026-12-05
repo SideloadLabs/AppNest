@@ -29542,6 +29542,17 @@
         }
       }
     },
+    "lc.sources.copyUrl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Source URL"
+          }
+        }
+      }
+    },
     "lc.sources.empty": {
       "extractionState": "stale",
       "localizations": {

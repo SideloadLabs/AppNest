@@ -564,6 +564,9 @@ struct LCSourcesView: View {
                                     Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise") {
                                         Task { await viewModel.refreshSource(item) }
                                     }
+                                    Button("lc.sources.copyUrl".loc, systemImage: "doc.on.doc") {
+                                        UIPasteboard.general.string = item.url.absoluteString
+                                    }
                                     Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive) {
                                         sourcePendingRemoval = item
                                     }
@@ -1004,6 +1007,9 @@ private struct LCSourceDetailView: View {
                                 Button("lc.sources.visitWebsite".loc, systemImage: "safari") {
                                     UIApplication.shared.open(website)
                                 }
+                            }
+                            Button("lc.sources.copyUrl".loc, systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = item.url.absoluteString
                             }
                             Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive) {
                                 sourcePendingRemoval = item
