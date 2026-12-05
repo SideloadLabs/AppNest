@@ -634,7 +634,8 @@ struct LCSettingsView: View {
             return
         }
         
-        guard let _ = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword) else {
+        guard let certTeamId = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword),
+              certTeamId == LCSharedUtils.teamIdentifier() else {
             errorInfo = "lc.settings.invalidCertError".loc
             errorShow = true
             return
