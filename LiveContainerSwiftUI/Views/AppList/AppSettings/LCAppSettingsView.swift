@@ -4430,7 +4430,6 @@ func lcCalculateGeneratedBundleCacheSize(bundleURL: URL) -> Int64 {
     let generatedCacheFileNames = [
         "LCAppIconLight.png",
         "LCAppIconDark.png",
-        "zsign_cache.json",
         "LiveContainer.tmp"
     ]
     return generatedCacheFileNames.reduce(into: Int64(0)) { partialResult, fileName in
@@ -4503,7 +4502,6 @@ func lcClearAppCacheAndTemp(bundlePath: String, containerTargets: [LCAppContaine
 
     cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("LCAppIconLight.png")))
     cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("LCAppIconDark.png")))
-    cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("zsign_cache.json")))
     cleanupResult = cleanupResult + (try lcRemoveItemIfExists(at: bundleURL.appendingPathComponent("LiveContainer.tmp")))
 
     for target in containerTargets {

@@ -430,7 +430,6 @@ final class LCAppBannerActions: ObservableObject {
         let iconCacheFiles = [
             "LCAppIconLight.png",
             "LCAppIconDark.png",
-            "zsign_cache.json",
             "LiveContainer.tmp"
         ]
         for fileName in iconCacheFiles {
