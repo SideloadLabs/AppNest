@@ -1412,7 +1412,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if (!spoofSDKVersion && !isSideStore && ![guestAppInfo[@"is32bit"] boolValue] && !isSharedBundle) {
         if (@available(iOS 26.0, *)) {
             __block uint32_t guestSdk = 0;
-            LCParseMachO(appExecPath, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr) {
+            LCParseMachO(appExecPath, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
                 guestSdk = dyld_get_sdk_version((const struct mach_header *)header);
             });
             if (guestSdk && guestSdk < 0x001a0000) {

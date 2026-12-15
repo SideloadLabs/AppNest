@@ -389,7 +389,7 @@ private struct LCManagedTweakFolderView: View {
                 let destinationURL = baseURL.appendingPathComponent(url.lastPathComponent)
                 try fm.moveItem(at: url, to: destinationURL)
                 if destinationURL.pathExtension.lowercased() == "dylib" {
-                    LCParseMachO((destinationURL.path as NSString).utf8String, false) { path, header, _, _ in
+                    LCParseMachO((destinationURL.path as NSString).utf8String, false) { path, header, _, _, _ in
                         LCPatchAddRPath(path, header)
                     }
                 }

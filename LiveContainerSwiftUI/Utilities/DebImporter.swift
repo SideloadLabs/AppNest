@@ -350,7 +350,7 @@ enum DebImporter {
             machOUrl = url.appendingPathComponent(execName)
         }
         guard FileManager.default.fileExists(atPath: machOUrl.path) else { return }
-        LCParseMachO((machOUrl.path as NSString).utf8String, false) { path, header, _, _ in
+        LCParseMachO((machOUrl.path as NSString).utf8String, false) { path, header, _, _, _ in
             LCPatchAddRPath(path, header)
         }
     }

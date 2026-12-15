@@ -620,7 +620,7 @@ struct LCTweakFolderView : View {
                 let isFramework = toPath.lastPathComponent.hasSuffix(".framework")
                 let isTweak = toPath.lastPathComponent.hasSuffix(".dylib")
                 if isTweak {
-                    LCParseMachO((toPath.path as NSString).utf8String, false) { path, header, _, _ in
+                    LCParseMachO((toPath.path as NSString).utf8String, false) { path, header, _, _, _ in
                         LCPatchAddRPath(path, header);
                     }
                 }
