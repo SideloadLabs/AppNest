@@ -2188,7 +2188,7 @@ struct LCAppSettingsView: View {
                 }
                 
                 if !model.uiIsShared {
-                    if LCUtils.isAppGroupAltStoreLike() || LCUtils.store() == .ADP {
+                    if LCSharedUtils.appGroupID() != nil {
                         Button("lc.appSettings.toSharedApp".loc) {
                             Task { await moveToAppGroup()}
                         }
@@ -2410,20 +2410,20 @@ struct LCAppSettingsView: View {
 
     @ViewBuilder private var settingsLockSections: some View {
             Section {
-                Toggle(isOn: $model.uiIsLocked) {
+                Toggle(isOn: Binding(
+                    get: { model.uiIsLocked },
+                    set: { value in Task { await model.setLocked(newLockState: value) } }
+                )) {
                     Text("lc.appSettings.lockApp".loc)
                 }
-                .onChange(of: model.uiIsLocked, perform: { newValue in
-                    Task { await model.setLocked(newLockState: newValue) }
-                })
 
                 if model.uiIsLocked {
-                    Toggle(isOn: $model.uiIsHidden) {
+                    Toggle(isOn: Binding(
+                        get: { model.uiIsHidden },
+                        set: { value in Task { await model.setHidden(value) } }
+                    )) {
                         Text("lc.appSettings.hideApp".loc)
                     }
-                    .onChange(of: model.uiIsHidden, perform: { _ in
-                        Task { await toggleHidden() }
-                    })
                     .transition(.opacity.combined(with: .slide)) 
                 }
             }
@@ -4333,10 +4333,6 @@ struct LCAppSettingsView: View {
             errorInfo = error.localizedDescription
             return
         }
-    }
-    
-    func toggleHidden() async {
-        await model.toggleHidden()
     }
     
     func forceResign() async {

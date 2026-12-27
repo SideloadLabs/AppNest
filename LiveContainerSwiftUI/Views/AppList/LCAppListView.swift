@@ -10,91 +10,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Intents
 
-private func scheduleGridDragCleanup(draggingApp: Binding<LCAppModel?>, cleanupID: Binding<UUID>, delay: TimeInterval = 0.7) {
-    let newID = UUID()
-    cleanupID.wrappedValue = newID
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-        if cleanupID.wrappedValue == newID {
-            draggingApp.wrappedValue = nil
-        }
-    }
-}
-
-private func cancelGridDrag(draggingApp: Binding<LCAppModel?>, cleanupID: Binding<UUID>) {
-    cleanupID.wrappedValue = UUID()
-    draggingApp.wrappedValue = nil
-}
-
-private struct LCGridAppFramePreferenceKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-    
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue()) { _, newValue in newValue }
-    }
-}
-
-private struct LCGridDropDelegate: DropDelegate {
-    let apps: [LCAppModel]
-    let appFrames: [String: CGRect]
-    @Binding var draggingApp: LCAppModel?
-    @Binding var dragCleanupID: UUID
-    @ObservedObject var sortManager: LCAppSortManager
-    
-    func performDrop(info: DropInfo) -> Bool {
-        cancelGridDrag(draggingApp: $draggingApp, cleanupID: $dragCleanupID)
-        return true
-    }
-    
-    func dropExited(info: DropInfo) {
-        cancelGridDrag(draggingApp: $draggingApp, cleanupID: $dragCleanupID)
-    }
-    
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        moveDraggingApp(to: info.location)
-        scheduleGridDragCleanup(draggingApp: $draggingApp, cleanupID: $dragCleanupID)
-        return DropProposal(operation: .move)
-    }
-    
-    private func moveDraggingApp(to location: CGPoint) {
-        guard let draggingApp else { return }
-        let destinationIndex = gridDestinationIndex(for: location)
-        withAnimation(.easeInOut(duration: 0.18)) {
-            sortManager.moveCustomSortApp(draggingApp, toDestinationIndex: destinationIndex, in: apps, visibleApps: DataManager.shared.model.apps, hiddenApps: DataManager.shared.model.hiddenApps)
-        }
-    }
-    
-    private func gridDestinationIndex(for location: CGPoint) -> Int {
-        let indexedFrames = apps.enumerated().compactMap { index, app -> (index: Int, frame: CGRect)? in
-            guard let uniqueIdentifier = sortManager.getUniqueIdentifier(for: app),
-                  let frame = appFrames[uniqueIdentifier] else { return nil }
-            return (index, frame)
-        }
-        
-        guard !indexedFrames.isEmpty else { return apps.count }
-        
-        if let lowestFrame = indexedFrames.map(\.frame).max(by: { $0.maxY < $1.maxY }),
-           location.y > lowestFrame.maxY {
-            return apps.count
-        }
-        
-        let closestRowMidY = indexedFrames
-            .min(by: { abs($0.frame.midY - location.y) < abs($1.frame.midY - location.y) })?
-            .frame.midY ?? 0
-        
-        let rowFrames = indexedFrames
-            .filter { abs($0.frame.midY - closestRowMidY) < ($0.frame.height / 2) }
-            .sorted { $0.frame.minX < $1.frame.minX }
-        
-        for indexedFrame in rowFrames {
-            if location.x < indexedFrame.frame.midX {
-                return indexedFrame.index
-            }
-        }
-        
-        return (rowFrames.last?.index ?? apps.count - 1) + 1
-    }
-}
-
 class SearchContext: ObservableObject {
     @Published var query: String = ""
     @Published var debouncedQuery: String = ""
@@ -278,10 +193,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var helpPresent = false
     
     @State private var customSortViewPresent = false
-    @State private var draggingApp: LCAppModel?
-    @State private var dragCleanupID = UUID()
-    @State private var visibleGridAppFrames: [String: CGRect] = [:]
-    @State private var hiddenGridAppFrames: [String: CGRect] = [:]
     
     @EnvironmentObject private var sharedModel : SharedModel
     @EnvironmentObject private var sharedAppSortManager : LCAppSortManager
@@ -290,6 +201,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
     @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .list
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
+    @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var iconColumns = LCAppGridLayout.defaultColumns
+    @State private var isEditingGrid = false
+    // actions of the grid icon last used, kept so its alerts and sheets can be presented
+    @State private var gridActions: LCAppBannerActions?
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     
     @State private var isViewAppeared = false
@@ -397,6 +312,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     private func updateAction(for app: LCAppModel) -> (() -> Void)? {
+        guard LCAddOn.isBuiltInEnabled(LCAddOn.updates) else { return nil }
         guard let bundleId = app.appInfo.bundleIdentifier(),
               let installedVersion = app.appInfo.version() else { return nil }
         guard let updateVersion = Self.bestUpdateVersion(
@@ -428,6 +344,108 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
 
+    private var gridNavigationLink: some View {
+        NavigationLink(
+            destination: navigateTo,
+            isActive: Binding(
+                get: { isNavigationActive },
+                set: { newValue in
+                    if !newValue && isNavigationActive {
+                        closeNavigationView()
+                    } else {
+                        isNavigationActive = newValue
+                    }
+                }
+            ),
+            label: { EmptyView() }
+        )
+        .hidden()
+    }
+
+    private var canEditGrid: Bool {
+        sharedModel.multiLCStatus == 0 && searchContext.debouncedQuery.isEmpty
+    }
+
+    private func gridOrder(hidden: Bool) -> LCAppGridOrder {
+        LCAppGridOrder(hidden: hidden, defaults: LCUtils.appGroupUserDefault, canWrite: canEditGrid)
+    }
+
+    private var gridBody: some View {
+        // With nothing saved yet, the current sort order becomes the starting arrangement.
+        let apps = gridOrder(hidden: false).restore(filteredApps, id: \.gridIdentifier)
+        let hiddenApps = gridOrder(hidden: true).restore(filteredHiddenApps, id: \.gridIdentifier)
+        let unlocked = sharedModel.isHiddenAppUnlocked
+        let count = unlocked ? apps.count + hiddenApps.count : apps.count
+        let footer = count > 0 || searchContext.debouncedQuery != ""
+            ? "lc.appList.appCounter %lld".localizeWithFormat(count)
+            : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc)
+        return LCAppGridContainer(
+            apps: apps,
+            hidden: sharedModel.hiddenApps.isEmpty ? nil : (unlocked ? hiddenApps : []),
+            lockedCount: unlocked ? 0 : sharedModel.hiddenApps.count,
+            footer: footer,
+            darkIcon: darkModeIcon,
+            showLabels: appGridShowLabels,
+            columns: iconColumns,
+            canEditLayout: canEditGrid,
+            isEditing: $isEditingGrid,
+            launch: { launchFromGrid($0) },
+            menu: { actions(for: $0).makeContextMenu() },
+            unlock: { Task { await authenticateUser() } },
+            openLink: { await openDroppedLink($0) },
+            saveOrder: { gridOrder(hidden: $1).save($0) }
+        )
+        .background(gridNavigationLink)
+        .background {
+            if let gridActions {
+                Color.clear
+                    .modifier(LCAppActionsPresentation(actions: gridActions))
+                    .id(ObjectIdentifier(gridActions))
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if isEditingGrid {
+                Button("lc.common.done".loc) { isEditingGrid = false }
+                    .buttonStyle(.borderedProminent)
+                    .padding()
+                    .padding(.bottom, 80)
+            }
+        }
+    }
+
+    private func actions(for app: LCAppModel) -> LCAppBannerActions {
+        if let gridActions, gridActions.model === app {
+            return gridActions
+        }
+        let actions = LCAppBannerActions(model: app, delegate: self, appDataFolders: $sharedModel.appDataFolderNames, tweakFolders: $sharedModel.tweakFolderNames, updateAction: updateAction(for: app))
+        // the menu is built during a UIKit callback; publish the state change afterwards
+        DispatchQueue.main.async { gridActions = actions }
+        return actions
+    }
+
+    private func launchFromGrid(_ app: LCAppModel) {
+        if #available(iOS 16.0, *), let folder = app.uiSelectedContainer?.folderName,
+           MultitaskManager.isUsing(container: folder) {
+            if #available(iOS 16.1, *), MultitaskWindowManager.openExistingAppWindow(dataUUID: folder) {
+                return
+            }
+            if MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: folder) {
+                return
+            }
+        }
+        guard !app.isAppRunning else { return }
+        let appActions = actions(for: app)
+        Task { await appActions.runApp() }
+    }
+
+    private func openDroppedLink(_ link: String) async {
+        if URL(string: link)?.scheme?.lowercased() == "itms-services" {
+            await installFromPlist(urlStr: link)
+        } else {
+            await installFromUrl(urlStr: link)
+        }
+    }
+
     init(searchContext: SearchContext) {
         self.searchContext = searchContext
         _installOptions = State(initialValue: [])
@@ -436,6 +454,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     var body: some View {
         ZStack(alignment: .bottom) {
         NavigationView {
+            Group {
+            if appListInterfaceStyle == .grid && !isMultiSelectMode {
+                gridBody
+            } else {
             ScrollView {
                 NavigationLink(
                     destination: navigateTo,
@@ -496,6 +518,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Text("lc.appList.manageInPrimaryTip".loc).foregroundStyle(.gray).padding()
                 }
 
+            }
+            }
             }
             .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
             .coordinateSpace(name: "scroll")
@@ -620,28 +644,30 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Button("lc.appList.openLink".loc, systemImage: "link") {
                             Task { await onOpenWebViewTapped() }
                         }
-                        Menu {
-                            Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                                ForEach(AppSortType.allCases, id: \.self) { sortType in
-                                    Label(sortType.displayName, systemImage: sortType.systemImage)
-                                        .tag(sortType)
+                        if appListInterfaceStyle != .grid {
+                            Menu {
+                                Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
+                                    ForEach(AppSortType.allCases, id: \.self) { sortType in
+                                        Label(sortType.displayName, systemImage: sortType.systemImage)
+                                            .tag(sortType)
+                                    }
                                 }
-                            }
-                            .onChange(of: sharedAppSortManager.appSortType) { newValue in
+                                .onChange(of: sharedAppSortManager.appSortType) { newValue in
+                                    if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
+                                        customSortViewPresent = true
+                                    }
+                                }
                                 if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
-                                    customSortViewPresent = true
+                                    Divider()
+                                    Button {
+                                        customSortViewPresent = true
+                                    } label: {
+                                        Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
+                                    }
                                 }
+                            } label: {
+                                Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
                             }
-                            if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
-                                Divider()
-                                Button {
-                                    customSortViewPresent = true
-                                } label: {
-                                    Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
-                                }
-                            }
-                        } label: {
-                            Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
                         }
                         Button {
                             withAnimation { isMultiSelectMode = true }
@@ -1194,14 +1220,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // Set synchronously on main actor so the UI updates before file move.
         if let appToReplace {
             await MainActor.run {
-                appToReplace.isSigningInProgress = true
-                appToReplace.signProgress = 0.0
+                appToReplace.setSigningState(true, progress: 0.0)
                 self.installprogressVisible = false
             }
             // Feed installProgress percentage into the app model's signProgress
             let observer = installProgress.observe(\.fractionCompleted) { p, _ in
                 DispatchQueue.main.async {
-                    appToReplace.signProgress = p.fractionCompleted
+                    appToReplace.setSigningState(true, progress: p.fractionCompleted)
                 }
             }
             _ = observer // retain
@@ -1258,8 +1283,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         DispatchQueue.main.async {
             if let appToReplace {
                 // Clear per-app progress state before swapping the model out
-                appToReplace.isSigningInProgress = false
-                appToReplace.signProgress = 0.0
+                appToReplace.setSigningState(false, progress: 0.0)
 
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
                 if appToReplace.uiIsHidden {
@@ -1545,28 +1569,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
     
-    func changeAppVisibility(app: LCAppModel) {
-        DispatchQueue.main.async {
-            if app.appInfo.isHidden {
-                sharedModel.apps.removeAll { now in
-                    return app == now
-                }
-                if !sharedModel.hiddenApps.contains(app) {
-                    sharedModel.hiddenApps.append(app)
-                }
-            } else {
-                sharedModel.hiddenApps.removeAll { now in
-                    return app == now
-                }
-                if !sharedModel.apps.contains(app) {
-                    sharedModel.apps.append(app)
-                }
-            }
-
-            self.sharedModel.syncSharedGuestURLIndex()
-        }
-    }
-
     func appLaunchAvailabilityDidChange() {
         DispatchQueue.main.async {
             self.sharedModel.syncSharedGuestURLIndex()
@@ -1947,77 +1949,19 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
     
-    var gridItemWidth: CGFloat {
-        appGridShowLabels ? 90 : 92
-    }
-    
-    var gridSpacing: CGFloat {
-        appGridShowLabels ? 20 : 18
-    }
-    
     @ViewBuilder
     func appList(apps: [LCAppModel], hidden: Bool, gridID: String) -> some View {
-        if appListInterfaceStyle == .grid {
-            let isHiddenAppGrid = gridID == "hiddenApps"
-            let gridCoordinateSpace = isHiddenAppGrid ? "LCHiddenAppGrid" : "LCVisibleAppGrid"
-            let appFrames = isHiddenAppGrid ? hiddenGridAppFrames : visibleGridAppFrames
-            
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: gridItemWidth), spacing: gridSpacing)], spacing: appGridShowLabels ? 32 : 22) {
-                ForEach(apps, id: \.self) { app in
-                    if hidden {
-                        LCAppSkeletonIcon(showLabels: appGridShowLabels)
-                    } else {
-                        LCAppBanner(appModel: app, delegate: self, appDataFolders: $sharedModel.appDataFolderNames, tweakFolders: $sharedModel.tweakFolderNames, interfaceStyle: .grid) { _ in
-                            cancelGridDrag(draggingApp: $draggingApp, cleanupID: $dragCleanupID)
-                        }
-                        .onDrag {
-                            draggingApp = app
-                            scheduleGridDragCleanup(draggingApp: $draggingApp, cleanupID: $dragCleanupID, delay: 30)
-                            return NSItemProvider(object: NSString(string: sharedAppSortManager.getUniqueIdentifier(for: app) ?? app.displayName))
-                        } preview: {
-                            IconImageView(icon: app.appInfo.iconIsDarkIcon(LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")))
-                                .frame(width: appGridShowLabels ? 72 : 84, height: appGridShowLabels ? 72 : 84)
-                        }
-                        .background {
-                            GeometryReader { proxy in
-                                Color.clear
-                                    .preference(key: LCGridAppFramePreferenceKey.self, value: gridFramePreference(for: app, proxy: proxy, coordinateSpace: gridCoordinateSpace))
-                            }
-                        }
-                    }
-                }
-                .transition(.scale)
-            }
-            .coordinateSpace(name: gridCoordinateSpace)
-            .frame(maxWidth: .infinity)
-            .onPreferenceChange(LCGridAppFramePreferenceKey.self) { value in
-                if isHiddenAppGrid {
-                    hiddenGridAppFrames = value
+        // One column on iPhone; adaptive multi-column grid at regular width (iPad).
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)], spacing: 8) {
+            ForEach(apps, id: \.self) { app in
+                if hidden {
+                    LCAppSkeletonBanner()
                 } else {
-                    visibleGridAppFrames = value
+                    appRow(app: app, isHidden: gridID == "hiddenApps")
                 }
             }
-            .onDrop(of: [.text], delegate: LCGridDropDelegate(apps: apps, appFrames: appFrames, draggingApp: $draggingApp, dragCleanupID: $dragCleanupID, sortManager: sharedAppSortManager))
-        } else {
-            // One column on iPhone; adaptive multi-column grid at regular width (iPad).
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)], spacing: 8) {
-                ForEach(apps, id: \.self) { app in
-                    if hidden {
-                        LCAppSkeletonBanner()
-                    } else {
-                        appRow(app: app, isHidden: gridID == "hiddenApps")
-                    }
-                }
-                .transition(.scale)
-            }
+            .transition(.scale)
         }
-    }
-    
-    func gridFramePreference(for app: LCAppModel, proxy: GeometryProxy, coordinateSpace: String) -> [String: CGRect] {
-        guard let uniqueIdentifier = sharedAppSortManager.getUniqueIdentifier(for: app) else {
-            return [:]
-        }
-        return [uniqueIdentifier: proxy.frame(in: .named(coordinateSpace))]
     }
     
     @ViewBuilder
@@ -2208,12 +2152,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 for app in visibleApps {
                     if action == "lockAndHide" {
                         // Lock switch ON + Hide switch ON → move to hidden section
-                        app.appInfo.isLocked = true
-                        app.appInfo.isHidden = true
-                        app.appInfo.save()
-                        // Sync published UI vars so toggles reflect new state
-                        app.uiIsLocked = true
-                        app.uiIsHidden = true
+                        app.applyBatchState(locked: true, hidden: true)
                         sharedModel.apps.removeAll { $0 == app }
                         if !sharedModel.hiddenApps.contains(app) {
                             sharedModel.hiddenApps.append(app)
@@ -2224,12 +2163,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                     } else if action == "lockOnly" {
                         // Lock switch ON, Hide switch OFF — app stays visible
-                        app.appInfo.isLocked = true
-                        app.appInfo.isHidden = false
-                        app.appInfo.save()
-                        // Sync published UI vars
-                        app.uiIsLocked = true
-                        app.uiIsHidden = false
+                        app.applyBatchState(locked: true, hidden: false)
                     }
                 }
             }
@@ -2239,19 +2173,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 for app in hiddenApps {
                     if action == "unhideOnly" {
                         // Hide switch OFF only — lock switch unchanged
-                        app.appInfo.isHidden = false
-                        app.appInfo.save()
-                        // Sync UI vars — only hide toggle switches off
-                        app.uiIsHidden = false
-                        // uiIsLocked left as-is
+                        app.applyBatchState(locked: app.appInfo.isLocked, hidden: false)
                     } else if action == "unlockAndUnhide" {
                         // Both switches OFF
-                        app.appInfo.isHidden = false
-                        app.appInfo.isLocked = false
-                        app.appInfo.save()
-                        // Sync both UI vars
-                        app.uiIsHidden = false
-                        app.uiIsLocked = false
+                        app.applyBatchState(locked: false, hidden: false)
                     }
 
                     // Move from hidden list back to visible

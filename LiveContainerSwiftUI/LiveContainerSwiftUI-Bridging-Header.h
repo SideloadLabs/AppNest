@@ -10,6 +10,7 @@
 #include "../LiveContainer/LCBackupPolicyManager.h"
 #include "../LiveContainer/LCSharedUtils.h"
 #include "Utilities/LCUtils.h"
+#include "Utilities/LCUITweakHelper.h"
 #include "Utilities/unarchive.h"
 #include <CoreLocation/CoreLocation.h>
 #include "MultitaskSupport/AppSceneViewController.h"

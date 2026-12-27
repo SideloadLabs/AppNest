@@ -672,7 +672,7 @@ static void TweakLoaderConstructor() {
         }
     }
 
-    const char *tweakFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
+    const char *tweakFolderC = getenv("LC_TWEAKS_FOLDER_ROOT");
     const char *globalTweakPathC = getenv("LC_GLOBAL_TWEAKS_PATH");
     const char *containerTweakPathC = getenv("LC_CONTAINER_TWEAK_PATH");
     const char *tweakFolderNameC = getenv("LC_TWEAK_FOLDER_NAME");
@@ -690,10 +690,12 @@ static void TweakLoaderConstructor() {
         gTweakFolderName = @(tweakFolderNameC);
     }
     
-    unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
+    unsetenv("LC_TWEAKS_FOLDER_ROOT");
     unsetenv("LC_GLOBAL_TWEAKS_PATH");
     unsetenv("LC_CONTAINER_TWEAK_PATH");
     unsetenv("LC_TWEAK_FOLDER_NAME");
+    BOOL skipGlobalTweaks = getenv("LC_SKIP_GLOBAL_TWEAKS") != NULL;
+    unsetenv("LC_SKIP_GLOBAL_TWEAKS");
     
     // Install path redirection hooks early
     installPathRedirectionHooks();
@@ -739,7 +741,7 @@ static void TweakLoaderConstructor() {
     // Load global tweaks
     NSLog(@"Loading tweaks from the global folder");
 
-    for (NSURL *fileURL in globalTweaks) {
+    for (NSURL *fileURL in (skipGlobalTweaks ? @[] : globalTweaks)) {
         NSString *name = fileURL.lastPathComponent;
         if ([name isEqualToString:@"TweakLoader.dylib"]) {
             // skip loading myself

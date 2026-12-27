@@ -625,6 +625,13 @@ struct LCTweakFolderView : View {
                     }
                 }
                 self.tweakItems.append(LCTweakItem(fileUrl: toPath, isFolder: isFramework, isFramework: isFramework, isTweak: isTweak, isDebImportedTweak: false))
+                
+                if isTweak || isFramework {
+                    defer { isTweakSigning = false }
+                    try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { _ in
+                        isTweakSigning = true
+                    }
+                }
             }
             if !installErrors.isEmpty {
                 throw installErrors.joined(separator: "\n")

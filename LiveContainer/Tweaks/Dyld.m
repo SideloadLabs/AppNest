@@ -171,7 +171,7 @@ static void detectConfiguredTweaksEarly(void) {
 
         @try {
             // Method 1: Check environment variable before TweakLoader unsets it
-            const char *tweakFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
+            const char *tweakFolderC = getenv("LC_TWEAKS_FOLDER_ROOT");
             if (tweakFolderC) {
                 NSString *globalTweakFolder = @(tweakFolderC);
                 NSArray *globalTweaks = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:globalTweakFolder error:nil];

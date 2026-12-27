@@ -23,6 +23,7 @@ struct LCTabView: View {
     
     @StateObject var searchContextAppList = SearchContext()
     @StateObject var searchContextSource = SearchContext()
+    @StateObject private var addOnControllers = LCTabControllerStore()
 
     private var appListView: LCAppListView {
         LCAppListView(searchContext: searchContextAppList)
@@ -42,36 +43,14 @@ struct LCTabView: View {
                     get: { sharedModel.selectedTab },
                     set: { if !sharedModel.isMultiSelectMode { sharedModel.selectedTab = $0 } }
                 )) {
-                    if DataManager.shared.model.multiLCStatus != 2 {
-                        sourcesView
+                    ForEach(sharedModel.visibleTabs) { tab in
+                        tabContent(tab)
                             .tabItem {
-                                Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                                Label(tab.title, systemImage: tab.systemImage)
                             }
-                            .tag(LCTabIdentifier.sources)
+                            .badge(sharedModel.tabBadges[tab.id].map { Text(verbatim: $0) })
+                            .tag(LCTabIdentifier(rawValue: tab.id))
                     }
-                    appListView
-                        .tabItem {
-                            Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
-                        }
-                        .tag(LCTabIdentifier.apps)
-                    if DataManager.shared.model.multiLCStatus != 2 {
-                        LCTweaksView()
-                            .tabItem{
-                                Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                            }
-                            .tag(LCTabIdentifier.tweaks)
-                    }
-                    LCUpdatesView()
-                        .tabItem {
-                            Label("lc.tabView.updates".loc, systemImage: "arrow.down.circle")
-                        }
-                        .tag(LCTabIdentifier.updates)
-                    
-                    LCSettingsView()
-                        .tabItem {
-                            Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
-                        }
-                        .tag(LCTabIdentifier.settings)
                 }
                 // Full iPad UI: on iPad (iOS 18+) tabs live in a sidebar next to the content instead of a
                 // floating bottom bar. iPhone keeps the bottom tab bar.
@@ -164,6 +143,27 @@ struct LCTabView: View {
         } // end ZStack
     }
     
+    @ViewBuilder
+    private func tabContent(_ tab: LCTab) -> some View {
+        switch tab.id {
+        case "sources":
+            sourcesView
+        case "apps":
+            appListView
+        case "tweaks":
+            LCTweaksView()
+        case "updates":
+            LCUpdatesView()
+        case "settings":
+            LCSettingsView()
+        default:
+            if let item = tab.addOnItem {
+                LCTabBarItemView(item: item, controllers: addOnControllers)
+                    .ignoresSafeArea(.container)
+            }
+        }
+    }
+
     func dispatchURL(url: URL) {
         repeat {
             if url.isFileURL {
@@ -190,8 +190,11 @@ struct LCTabView: View {
             case "certificate":
                 sharedModel.selectedTab = .settings
             case "source":
+                guard LCAddOn.isBuiltInEnabled(LCAddOn.sources) else { return }
                 sharedModel.selectedTab = .sources
             default:
+                // hosts registered by add-ons
+                LCUITweakHelper.handle(url)
                 return
             }
             

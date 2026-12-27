@@ -63,6 +63,7 @@ struct LCSettingsView: View {
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var iconColumns = LCAppGridLayout.defaultColumns
     @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .list
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
     
@@ -72,7 +73,7 @@ struct LCSettingsView: View {
     
     @State var store : Store = .Unknown
     
-    @AppStorage("LCLoadTweaksToSelf") var injectToLCItelf = false
+    @AppStorage("LCLoadTweaksToSelfv2") var injectToLCItelf = false
     @AppStorage("LCIgnoreJITOnLaunch") var ignoreJITOnLaunch = false
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) var selected32BitEmulator : String = ""
     @AppStorage("LCKeepSelectedWhenQuit") var keepSelectedWhenQuit = false
@@ -153,7 +154,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.jitLessDesc".loc)
                     }
                 }
-                if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
+                if LCSharedUtils.appGroupID() != nil {
                     Section{
                         NavigationLink {
                             LCMultiLCManagementView()
@@ -251,6 +252,12 @@ struct LCSettingsView: View {
                             Text("lc.settings.darkModeIcon".loc)
                         }
                     }
+                    NavigationLink("lc.addOns.tabs".loc) {
+                        LCTabManagementView()
+                    }
+                    NavigationLink("lc.addOns.title".loc) {
+                        LCAddOnsView()
+                    }
                     Picker(selection: $appListInterfaceStyle) {
                         ForEach(LCAppListInterfaceStyle.allCases) { interfaceStyle in
                             Text(interfaceStyle.displayName).tag(interfaceStyle)
@@ -262,6 +269,7 @@ struct LCSettingsView: View {
                         Toggle(isOn: $appGridShowLabels) {
                             Text("lc.settings.interface.showAppLabels".loc)
                         }
+                        Stepper("lc.settings.iconColumns %lld".localizeWithFormat(iconColumns), value: $iconColumns, in: 3...(SharedModel.isPhone ? 6 : 10))
                     }
                 } header: {
                     Text("lc.settings.interface".loc)

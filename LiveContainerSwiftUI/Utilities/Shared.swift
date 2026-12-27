@@ -69,7 +69,15 @@ class SharedModel: ObservableObject {
     static let guestBundleLaunchMapKey = "LCGuestBundleLaunchMap"
     static let guestDirectLaunchMapKey = "LCGuestDirectLaunchMap"
 
-    @Published var selectedTab: LCTabIdentifier = .apps
+    @Published var selectedTab: LCTabIdentifier = .apps {
+        didSet {
+            guard selectedTab != oldValue else { return }
+            tabLayout.reveal(selectedTab.rawValue)
+            NotificationCenter.default.post(name: .LCUITabSelectionDidChange, object: selectedTab.rawValue)
+        }
+    }
+    @Published var tabLayout = LCTabLayout()
+    @Published var tabBadges: [String: String] = [:]
     @Published var deepLink: URL?
     
     @Published var isHiddenAppUnlocked = false
@@ -114,6 +122,7 @@ class SharedModel: ObservableObject {
     let downloadHelper = DownloadHelper()
     private var downloadHelperCancellable: AnyCancellable?
     private var sourcesViewModelCancellable: AnyCancellable?
+    private var appListCancellable: AnyCancellable?
 
     
     static let isPhone: Bool = {
@@ -149,6 +158,10 @@ class SharedModel: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
         // Also forward sourcesViewModel changes so LCUpdatesView re-renders
         // when sources or isRefreshingAll change.
+        // one notification for a move between the two lists
+        appListCancellable = Publishers.Merge($apps, $hiddenApps)
+            .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
+            .sink { _ in NotificationCenter.default.post(name: .LCUIAppListDidChange, object: nil) }
         sourcesViewModelCancellable = sourcesViewModel.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
     }
@@ -204,6 +217,30 @@ class SharedModel: ObservableObject {
 class DataManager {
     static let shared = DataManager()
     let model = SharedModel()
+}
+
+extension LCUITweakHelper: LCUITabSelection {
+    public static var selectedTab: String {
+        DataManager.shared.model.selectedTab.rawValue
+    }
+
+    @discardableResult
+    public static func setBadge(_ text: String?, forTab tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard model.tabs.contains(where: { $0.id == tag }) else { return false }
+        if model.tabBadges[tag] != text {
+            model.tabBadges[tag] = text
+        }
+        return true
+    }
+
+    @discardableResult
+    public static func selectTab(_ tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard model.visibleTabs.contains(where: { $0.id == tag }) else { return false }
+        model.selectedTab = LCTabIdentifier(rawValue: tag)
+        return true
+    }
 }
 
 class AlertHelper<T> : ObservableObject {
@@ -402,13 +439,16 @@ extension NSNotification {
     static let InstallAppNotification = Notification.Name.init("InstallAppNotification")
 }
 
-public enum LCTabIdentifier: Hashable {
-    case sources
-    case apps
-    case tweaks
-    case settings
-    case search
-    case updates
+public struct LCTabIdentifier: Hashable, RawRepresentable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public static let sources = LCTabIdentifier(rawValue: "sources")
+    public static let apps = LCTabIdentifier(rawValue: "apps")
+    public static let tweaks = LCTabIdentifier(rawValue: "tweaks")
+    public static let settings = LCTabIdentifier(rawValue: "settings")
+    public static let search = LCTabIdentifier(rawValue: "search")
+    public static let updates = LCTabIdentifier(rawValue: "updates")
 }
 
 

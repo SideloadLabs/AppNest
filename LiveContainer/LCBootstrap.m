@@ -734,7 +734,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     } else {
         tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
     }
-    setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+    setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
     setenv("LC_GLOBAL_TWEAKS_PATH", tweakFolder.UTF8String, 1);
 
     // Get app-specific tweak folder
@@ -1835,16 +1835,35 @@ int LiveContainerMain(int argc, char *argv[]) {
         void* sideStoreHandle = dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
     }
 
-    if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {
+    // carry the setting over from its old name
+    if (![lcUserDefaults objectForKey:@"LCLoadTweaksToSelfv2"] && [lcUserDefaults objectForKey:@"LCLoadTweaksToSelf"]) {
+        [lcUserDefaults setBool:[lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"] forKey:@"LCLoadTweaksToSelfv2"];
+    }
+    BOOL loadTweaksToSelf = [lcUserDefaults boolForKey:@"LCLoadTweaksToSelfv2"];
+    // add-ons are enabled unless turned off
+    NSNumber *addOnsEnabledObj = [lcUserDefaults objectForKey:@"LCAddOnsEnabled"];
+    BOOL addOnsEnabled = !addOnsEnabledObj || addOnsEnabledObj.boolValue;
+    NSString *privateDocPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
+    NSString *addOnFolder = [privateDocPath stringByAppendingPathComponent:@"Tweaks/UIAddOns"];
+    BOOL hasAddOns = addOnsEnabled && [NSFileManager.defaultManager contentsOfDirectoryAtPath:addOnFolder error:nil].count > 0;
+
+    if (loadTweaksToSelf || hasAddOns) {
         NSString *tweakFolder = nil;
         if (isSharedBundle) {
             NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
             tweakFolder = [appGroupPath.path stringByAppendingPathComponent:@"LiveContainer/Tweaks"];
         } else {
-            NSString *docPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
-            tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
+            tweakFolder = [privateDocPath stringByAppendingPathComponent:@"Tweaks"];
         }
-        setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+        setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
+        if (hasAddOns) {
+            setenv("LC_TWEAK_FOLDER_NAME", "UIAddOns", 1);
+            setenv("LC_CONTAINER_TWEAK_PATH", addOnFolder.UTF8String, 1);
+            // global tweaks go into LiveContainer only if the user asked for it
+            if (!loadTweaksToSelf) {
+                setenv("LC_SKIP_GLOBAL_TWEAKS", "1", 1);
+            }
+        }
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
         extern void DyldHookLoadableIntoProcess(void);
         DyldHookLoadableIntoProcess();

@@ -7,7 +7,8 @@
 
 import Foundation
 
-class LCContainer : ObservableObject, Hashable {
+@objc(LCContainer)
+class LCContainer: NSObject, ObservableObject {
     @Published var folderName : String
     @Published var name : String
     @Published var isShared : Bool
@@ -140,6 +141,7 @@ class LCContainer : ObservableObject, Hashable {
         self.spoofHardwareModel = spoofHardwareModel
         self.storageBookMark = bookmarkData
         self.resolvedContainerURL = resolvedContainerURL
+        super.init()
     }
     
     convenience init(infoDict : [String : Any], isShared : Bool) {
@@ -333,13 +335,6 @@ class LCContainer : ObservableObject, Hashable {
         spoofHardwareModel = infoDict["spoofHardwareModel"] as? String ?? ""
     }
     
-    static func == (lhs: LCContainer, rhs: LCContainer) -> Bool {
-        return lhs === rhs
-    }
-    
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(self))
-    }
 }
 
 extension LCAppInfo {

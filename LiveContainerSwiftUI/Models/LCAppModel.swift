@@ -5,7 +5,6 @@ import UIKit
 
 protocol LCAppModelDelegate {
     func closeNavigationView()
-    func changeAppVisibility(app : LCAppModel)
     func appLaunchAvailabilityDidChange()
     func jitLaunch(appName: String, classicMode: UInt) async
     func jitLaunch(withScript script: String, appName: String, classicMode: UInt) async
@@ -13,13 +12,14 @@ protocol LCAppModelDelegate {
     func showRunWhenMultitaskAlert() async -> Bool?
 }
 
-class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
+@objc(LCAppModel)
+class LCAppModel: NSObject, ObservableObject, @unchecked Sendable {
     
-    @Published var appInfo : LCAppInfo
+    @objc @Published private(set) var appInfo : LCAppInfo
     
-    @Published var isAppRunning = false
-    @Published var isSigningInProgress = false
-    @Published var signProgress = 0.0
+    @objc @Published private(set) var isAppRunning = false
+    @Published private(set) var isSigningInProgress = false
+    @Published private(set) var signProgress = 0.0
     private var observer : NSKeyValueObservation?
     
     @Published var uiIsJITNeeded : Bool {
@@ -37,9 +37,9 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
             appInfo.classicMode = uiClassicMode
         }
     }
-    @Published var uiIsHidden : Bool
-    @Published var uiIsLocked : Bool
-    @Published var uiIsShared : Bool
+    @objc @Published private(set) var uiIsHidden : Bool
+    @objc @Published private(set) var uiIsLocked : Bool
+    @objc @Published var uiIsShared : Bool
     @Published var uiDefaultDataFolder : String? {
         didSet {
             appInfo.dataUUID = uiDefaultDataFolder
@@ -198,7 +198,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         }
     }
 
-    public var bundleIdentifier: String {
+    @objc public var bundleIdentifier: String {
         get {
             return appInfo.bundleIdentifier() ?? "?"
         }
@@ -210,7 +210,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         }
     }
 
-    public var displayName: String {
+    @objc public var displayName: String {
         get {
             return appInfo.displayName() ?? "?"
         }
@@ -966,6 +966,7 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
                 break
             }
         }
+        super.init()
         self.refreshAddonSettingsContainerSelection()
     }
 
@@ -1362,14 +1363,6 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         uiCustomIconName = nil
     }
     
-    static func == (lhs: LCAppModel, rhs: LCAppModel) -> Bool {
-        return lhs === rhs
-    }
-    
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(self))
-    }
-    
     // Determines whether this launch should run in Force Landscape Mode (portrait-aspect letterbox, black bars on
     // the sides) and writes the shared flags the guest-process hooks (and multitask window layout
     func syncLandscapeMode(isMultitask: Bool?) {
@@ -1643,47 +1636,59 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         }
     }
 
+    @MainActor
     func setLocked(newLockState: Bool) async {
-        // if locked state in appinfo already match with the new state, we just the change
-        if appInfo.isLocked == newLockState {
-            return
-        }
-        
-        if newLockState {
-            appInfo.isLocked = true
-            delegate?.appLaunchAvailabilityDidChange()
-        } else {
-            // authenticate before cancelling locked state
-            do {
-                let result = try await LCUtils.authenticateUser()
-                if !result {
-                    uiIsLocked = true
-                    return
-                }
-            } catch {
-                uiIsLocked = true
-                return
-            }
-            
-            // auth pass, we need to cancel app's lock and hidden state
-            appInfo.isLocked = false
+        guard appInfo.isLocked != newLockState else { return }
+        if !newLockState {
+            guard (try? await LCUtils.authenticateUser()) == true else { return }
             if appInfo.isHidden {
-                await toggleHidden()
+                applyVisibility(hidden: false)
             }
-            delegate?.appLaunchAvailabilityDidChange()
         }
+        appInfo.isLocked = newLockState
+        uiIsLocked = newLockState
+        delegate?.appLaunchAvailabilityDidChange()
     }
-    
-    func toggleHidden() async {
-        delegate?.closeNavigationView()
-        if appInfo.isHidden {
-            appInfo.isHidden = false
-            uiIsHidden = false
+
+    @MainActor
+    func setHidden(_ hidden: Bool) async {
+        guard appInfo.isHidden != hidden else { return }
+        if hidden {
+            await setLocked(newLockState: true)
         } else {
-            appInfo.isHidden = true
-            uiIsHidden = true
+            guard (try? await LCUtils.authenticateUser()) == true else { return }
         }
-        delegate?.changeAppVisibility(app: self)
+        applyVisibility(hidden: hidden)
+    }
+
+    @MainActor
+    func toggleHidden() async {
+        await setHidden(!appInfo.isHidden)
+    }
+
+    @MainActor
+    private func applyVisibility(hidden: Bool) {
+        delegate?.closeNavigationView()
+        appInfo.isHidden = hidden
+        uiIsHidden = hidden
+        DataManager.shared.model.updateVisibility(of: self)
+        delegate?.appLaunchAvailabilityDidChange()
+    }
+
+    // For installs that replace this app and are driven from outside the model.
+    func setSigningState(_ inProgress: Bool, progress: Double) {
+        isSigningInProgress = inProgress
+        signProgress = progress
+    }
+
+    // For batch actions, which authenticate once and move the apps between lists themselves.
+    @MainActor
+    func applyBatchState(locked: Bool, hidden: Bool) {
+        appInfo.isLocked = locked
+        appInfo.isHidden = hidden
+        appInfo.save()
+        uiIsLocked = locked
+        uiIsHidden = hidden
     }
     
     func loadSupportedLanguages() throws {
@@ -1737,6 +1742,8 @@ class LCAppModel: ObservableObject, Hashable, @unchecked Sendable {
         toAppInfo.spoofSDKVersion = fromApp.appInfo.spoofSDKVersion
         toAppInfo.doSymlinkInbox = fromApp.appInfo.doSymlinkInbox
 
+        toAppInfo.remark = fromApp.appInfo.remark
+        toAppInfo.selected32BitEmulator = fromApp.appInfo.selected32BitEmulator
         toAppInfo.selectedLanguage = fromApp.appInfo.selectedLanguage
 
         toAppInfo.orientationLock = fromApp.appInfo.orientationLock

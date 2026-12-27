@@ -714,7 +714,8 @@ final class LCAppBannerActions: ObservableObject {
         let exportURL = try lcExportArtifactFileURL(fileName: fileName, fileManager: fm)
         try? fm.removeItem(at: exportURL)
 
-        try await zipDirectory(sourceURL: stagingRoot, destinationURL: exportURL)
+        // .forUploading keeps the zipped folder itself as the top level, and an IPA needs that to be Payload
+        try await zipDirectory(sourceURL: payloadDir, destinationURL: exportURL)
         return exportURL
     }
 

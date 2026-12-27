@@ -22,53 +22,66 @@ extension LCUtils {
                 return
             }
         }
-        var isFolder :ObjCBool = false
-        if(fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder) && !isFolder.boolValue) {
-            return
-        }
-        
         // check if re-sign is needed
         // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
         var filesToSign: [URL] = []
 
-        guard let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
-            return
-        }
-
-        while let next = enumerator.nextObject() as? URL {
-            var fileURL = next
-            let attributes = try fm.attributesOfItem(atPath: fileURL.path)
-            let fileType = attributes[.type] as? FileAttributeType
-            if(fileType != FileAttributeType.typeDirectory && fileType != FileAttributeType.typeRegular) {
-                continue
+        var isFolder :ObjCBool = false
+        let exists = fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder)
+        let isSingleFile = exists && !isFolder.boolValue
+        let isSingleFramework = exists && isFolder.boolValue && tweakFolderUrl.pathExtension == "framework"
+        
+        if isSingleFile || isSingleFramework {
+            // a single tweak that was just added
+            let fileURL: URL?
+            if isSingleFramework {
+                fileURL = Bundle(url: tweakFolderUrl)?.executableURL
+            } else {
+                fileURL = tweakFolderUrl.pathExtension == "dylib" ? tweakFolderUrl : nil
             }
-            let name = fileURL.lastPathComponent
-            if name.hasSuffix(".disabled") {
-                if fileType == FileAttributeType.typeDirectory {
-                    enumerator.skipDescendants()
-                }
-                continue
+            if let fileURL, force || !checkCodeSignature((fileURL.path as NSString).utf8String) {
+                filesToSign.append(fileURL)
             }
-            let baseName = name.hasSuffix(".disabled") ? String(name.dropLast(".disabled".count)) : name
-            if(fileType == FileAttributeType.typeDirectory) {
-                if(!baseName.hasSuffix(".framework")) {
-                    continue
-                }
-                guard let frameworkBundle = Bundle(url: fileURL), let executableURL = frameworkBundle.executableURL else {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                fileURL = executableURL
-                enumerator.skipDescendants()
-            } else if (fileType == FileAttributeType.typeRegular && !baseName.hasSuffix(".dylib")) {
-                continue
+        } else {
+            guard let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+                return
             }
 
-            if !force, checkCodeSignature((fileURL.path as NSString).utf8String) {
-                continue;
-            }
+            while let next = enumerator.nextObject() as? URL {
+                var fileURL = next
+                let attributes = try fm.attributesOfItem(atPath: fileURL.path)
+                let fileType = attributes[.type] as? FileAttributeType
+                if(fileType != FileAttributeType.typeDirectory && fileType != FileAttributeType.typeRegular) {
+                    continue
+                }
+                let name = fileURL.lastPathComponent
+                if name.hasSuffix(".disabled") {
+                    if fileType == FileAttributeType.typeDirectory {
+                        enumerator.skipDescendants()
+                    }
+                    continue
+                }
+                let baseName = name.hasSuffix(".disabled") ? String(name.dropLast(".disabled".count)) : name
+                if(fileType == FileAttributeType.typeDirectory) {
+                    if(!baseName.hasSuffix(".framework")) {
+                        continue
+                    }
+                    guard let frameworkBundle = Bundle(url: fileURL), let executableURL = frameworkBundle.executableURL else {
+                        enumerator.skipDescendants()
+                        continue
+                    }
+                    fileURL = executableURL
+                    enumerator.skipDescendants()
+                } else if (fileType == FileAttributeType.typeRegular && !baseName.hasSuffix(".dylib")) {
+                    continue
+                }
+
+                if !force, checkCodeSignature((fileURL.path as NSString).utf8String) {
+                    continue;
+                }
             
-            filesToSign.append(fileURL)
+                filesToSign.append(fileURL)
+            }
         }
         
         if filesToSign.isEmpty {
@@ -544,7 +557,7 @@ extension LCUtils {
         let sideStoreApp = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared, delegate: delegate)
         
         Task {
-            try await sideStoreApp.runApp(bundleIdOverride: "builtinSideStore", urlStr: urlStr)
+            try await sideStoreApp.runApp(multitask: false, bundleIdOverride: "builtinSideStore", urlStr: urlStr)
         }
     }
 }

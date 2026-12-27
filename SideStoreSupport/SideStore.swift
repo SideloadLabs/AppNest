@@ -166,6 +166,14 @@ final class RefreshHandler: NSObject, RefreshServer, @unchecked Sendable {
             self.c = c
         }
         
+
+        if let ext {
+            // kill sidestore after 5s so it won't stay in the background #1821
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                ext._kill(9)
+            }
+        }
+        
     }
     
     func updateProgress(_ value: Double) {
