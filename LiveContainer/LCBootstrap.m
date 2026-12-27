@@ -1871,6 +1871,18 @@ int LiveContainerMain(int argc, char *argv[]) {
         dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
     }
 
+    // Built-in UI add-ons link against LiveContainerSwiftUI, so they load after it.
+    if (addOnsEnabled) {
+        for (NSString *name in @[@"LCSourceManagerAddOn", @"LCUpdatesAddOn"]) {
+            NSNumber *enabled = [lcUserDefaults objectForKey:[@"LCAddOnEnabled." stringByAppendingString:name]];
+            if (enabled && !enabled.boolValue) continue;
+            NSString *path = [NSString stringWithFormat:@"@executable_path/Frameworks/%@.dylib", name];
+            if (!dlopen(path.UTF8String, RTLD_LAZY)) {
+                NSLog(@"[LC] Failed to load add-on %@: %s", name, dlerror());
+            }
+        }
+    }
+
     int (*LiveContainerSwiftUIMain)(void) = dlsym(LiveContainerSwiftUIHandle, "main");
     return LiveContainerSwiftUIMain();
 

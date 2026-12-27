@@ -51,7 +51,7 @@ static NSMutableArray<LCUITweakTabBarItem*>* tabBarItems;
 }
 
 + (void)registerTabBarItem:(UIViewController* (^)(void))vcBuilder tag:(NSString*)tag tabBarText:(NSString*)tabBarText tabBarSystemImage:(NSString*)tabBarSystemImage {
-    if (!tag.length || !vcBuilder || [@[@"sources", @"apps", @"tweaks", @"updates", @"search", @"settings"] containsObject:tag]) {
+    if (!tag.length || !vcBuilder || [@[@"apps", @"tweaks", @"search", @"settings"] containsObject:tag]) {
         return;
     }
     for (LCUITweakTabBarItem *existing in tabBarItems) {

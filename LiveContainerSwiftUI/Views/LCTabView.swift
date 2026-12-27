@@ -22,15 +22,10 @@ struct LCTabView: View {
     private var downloadHelper: DownloadHelper { sharedModel.downloadHelper }
     
     @StateObject var searchContextAppList = SearchContext()
-    @StateObject var searchContextSource = SearchContext()
     @StateObject private var addOnControllers = LCTabControllerStore()
 
     private var appListView: LCAppListView {
         LCAppListView(searchContext: searchContextAppList)
-    }
-
-    private var sourcesView: LCSourcesView {
-        LCSourcesView(searchContext: searchContextSource)
     }
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
@@ -146,14 +141,10 @@ struct LCTabView: View {
     @ViewBuilder
     private func tabContent(_ tab: LCTab) -> some View {
         switch tab.id {
-        case "sources":
-            sourcesView
         case "apps":
             appListView
         case "tweaks":
             LCTweaksView()
-        case "updates":
-            LCUpdatesView()
         case "settings":
             LCSettingsView()
         default:

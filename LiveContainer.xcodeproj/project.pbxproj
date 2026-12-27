@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AD020000000000000000AB00 /* LCUpdatesAddOn.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AD020200000000000000AB00 /* LCUpdatesAddOn.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		AD020100000000000000AB00 /* LiveContainerSwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */; };
+		AD010000000000000000AB00 /* LCSourceManagerAddOn.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AD010200000000000000AB00 /* LCSourceManagerAddOn.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		AD010100000000000000AB00 /* LiveContainerSwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */; };
 		AC0F20261122000100000002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AC0F20261122000100000001 /* AppIcon.icon */; };
 		173545AF2E2C7913001B3B4C /* SideStoreSupport.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 173545A82E2C7913001B3B4C /* SideStoreSupport.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		17413FBC2D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -38,6 +42,34 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		AD021200000000000000AB00 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 17DCE9952C7067EC00731D42 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 17413FB42D9C0BAE00F3F928;
+			remoteInfo = LiveContainerSwiftUI;
+		};
+		AD021400000000000000AB00 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 17DCE9952C7067EC00731D42 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AD020700000000000000AB00;
+			remoteInfo = LCUpdatesAddOn;
+		};
+		AD011200000000000000AB00 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 17DCE9952C7067EC00731D42 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 17413FB42D9C0BAE00F3F928;
+			remoteInfo = LiveContainerSwiftUI;
+		};
+		AD011400000000000000AB00 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 17DCE9952C7067EC00731D42 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AD010700000000000000AB00;
+			remoteInfo = LCSourceManagerAddOn;
+		};
 		173545AC2E2C7913001B3B4C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 17DCE9952C7067EC00731D42 /* Project object */;
@@ -115,6 +147,8 @@
 				174140BA2D9C0F9100F3F928 /* TestJITLess.dylib in Embed Frameworks */,
 				E1292BEC2DCA3B670065E12D /* LiveContainerShared.framework in Embed Frameworks */,
 				17413FBC2D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework in Embed Frameworks */,
+				AD020000000000000000AB00 /* LCUpdatesAddOn.dylib in Embed Frameworks */,
+				AD010000000000000000AB00 /* LCSourceManagerAddOn.dylib in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -146,6 +180,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AD020200000000000000AB00 /* LCUpdatesAddOn.dylib */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.dylib"; includeInIndex = 0; path = LCUpdatesAddOn.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
+		AD010200000000000000AB00 /* LCSourceManagerAddOn.dylib */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.dylib"; includeInIndex = 0; path = LCSourceManagerAddOn.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC0F20261122000100000001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = Resources/AppIcon.icon; sourceTree = "<group>"; };
 		172978E8302EAF07004A3E78 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		172CA8542D9D721700CF6989 /* dyld_bypass_validation.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = dyld_bypass_validation.m; sourceTree = "<group>"; };
@@ -339,6 +375,8 @@
 /* End PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		AD020300000000000000AB00 /* LCUpdatesAddOn */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = LCUpdatesAddOn; path = AddOns/LCUpdatesAddOn; sourceTree = "<group>"; };
+		AD010300000000000000AB00 /* LCSourceManagerAddOn */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = LCSourceManagerAddOn; path = AddOns/LCSourceManagerAddOn; sourceTree = "<group>"; };
 		172CA8992D9D72C300CF6989 /* Resources */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (172CA8BD2D9D74B700CF6989 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, 172CA8C32D9D76AD00CF6989 /* PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Resources; sourceTree = "<group>"; };
 		172CA8AD2D9D741F00CF6989 /* fishhook */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (58AB1E2C2E479B67003668F2 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, 5822D4F32E206BF2004F7F58 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = fishhook; sourceTree = "<group>"; };
 		173545A92E2C7913001B3B4C /* SideStoreSupport */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (173546D32E2C82AE001B3B4C /* PBXFileSystemSynchronizedBuildFileExceptionSet */, 176614FC2E2C851800B1F478 /* PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = SideStoreSupport; sourceTree = "<group>"; };
@@ -356,6 +394,22 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		AD020600000000000000AB00 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AD020100000000000000AB00 /* LiveContainerSwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AD010600000000000000AB00 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AD010100000000000000AB00 /* LiveContainerSwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		173545A52E2C7913001B3B4C /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -476,6 +530,8 @@
 		17DCE9942C7067EC00731D42 = {
 			isa = PBXGroup;
 			children = (
+				AD020300000000000000AB00 /* LCUpdatesAddOn */,
+				AD010300000000000000AB00 /* LCSourceManagerAddOn */,
 				E16D9BA02E1D48DE0068EB63 /* README.md */,
 				17B0F8452DE16FE4008110EA /* xcconfigs */,
 				172CA8AD2D9D741F00CF6989 /* fishhook */,
@@ -502,6 +558,8 @@
 			children = (
 				17DCE99D2C7067EC00731D42 /* LiveContainer.app */,
 				17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */,
+				AD020200000000000000AB00 /* LCUpdatesAddOn.dylib */,
+				AD010200000000000000AB00 /* LCSourceManagerAddOn.dylib */,
 				1741403A2D9C0D0000F3F928 /* TweakLoader.dylib */,
 				174140AD2D9C0F4100F3F928 /* TestJITLess.dylib */,
 				E1292AE52DCA3A660065E12D /* LiveProcess.appex */,
@@ -517,6 +575,20 @@
 /* End PBXGroup section */
 
 /* Begin PBXHeadersBuildPhase section */
+		AD020400000000000000AB00 = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AD010400000000000000AB00 = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		173545A32E2C7913001B3B4C /* Headers */ = {
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
@@ -556,6 +628,48 @@
 /* End PBXHeadersBuildPhase section */
 
 /* Begin PBXNativeTarget section */
+		AD020700000000000000AB00 /* LCUpdatesAddOn */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AD020800000000000000AB00;
+			buildPhases = (
+				AD020400000000000000AB00,
+				AD020500000000000000AB00,
+				AD020600000000000000AB00,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AD021100000000000000AB00 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AD020300000000000000AB00 /* LCUpdatesAddOn */,
+			);
+			name = LCUpdatesAddOn;
+			productName = LCUpdatesAddOn;
+			productReference = AD020200000000000000AB00 /* LCUpdatesAddOn.dylib */;
+			productType = "com.apple.product-type.library.dynamic";
+		};
+		AD010700000000000000AB00 /* LCSourceManagerAddOn */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AD010800000000000000AB00;
+			buildPhases = (
+				AD010400000000000000AB00,
+				AD010500000000000000AB00,
+				AD010600000000000000AB00,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AD011100000000000000AB00 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AD010300000000000000AB00 /* LCSourceManagerAddOn */,
+			);
+			name = LCSourceManagerAddOn;
+			productName = LCSourceManagerAddOn;
+			productReference = AD010200000000000000AB00 /* LCSourceManagerAddOn.dylib */;
+			productType = "com.apple.product-type.library.dynamic";
+		};
 		173545A72E2C7913001B3B4C /* SideStoreSupport */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 173545B02E2C7913001B3B4C /* Build configuration list for PBXNativeTarget "SideStoreSupport" */;
@@ -681,6 +795,8 @@
 			buildRules = (
 			);
 			dependencies = (
+				AD021300000000000000AB00 /* PBXTargetDependency */,
+				AD011300000000000000AB00 /* PBXTargetDependency */,
 				174140FA2D9C1EDA00F3F928 /* PBXTargetDependency */,
 				174140FE2D9C1EDA00F3F928 /* PBXTargetDependency */,
 				E1292AF22DCA3A660065E12D /* PBXTargetDependency */,
@@ -891,6 +1007,8 @@
 				17CAE6162F230449008B1977 /* LaunchAppExtension */,
 				19A100062F70000000A0B001 /* SafariWebExtension */,
 				17E23DDE2F443A9300C55733 /* ShareExtension */,
+				AD020700000000000000AB00 /* LCUpdatesAddOn */,
+				AD010700000000000000AB00 /* LCSourceManagerAddOn */,
 			);
 		};
 /* End PBXProject section */
@@ -977,6 +1095,20 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		AD020500000000000000AB00 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AD010500000000000000AB00 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		173545A42E2C7913001B3B4C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1059,6 +1191,26 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		AD021100000000000000AB00 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 17413FB42D9C0BAE00F3F928;
+			targetProxy = AD021200000000000000AB00 /* PBXContainerItemProxy */;
+		};
+		AD021300000000000000AB00 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AD020700000000000000AB00;
+			targetProxy = AD021400000000000000AB00 /* PBXContainerItemProxy */;
+		};
+		AD011100000000000000AB00 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 17413FB42D9C0BAE00F3F928;
+			targetProxy = AD011200000000000000AB00 /* PBXContainerItemProxy */;
+		};
+		AD011300000000000000AB00 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AD010700000000000000AB00;
+			targetProxy = AD011400000000000000AB00 /* PBXContainerItemProxy */;
+		};
 		173545AD2E2C7913001B3B4C /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 173545A72E2C7913001B3B4C /* SideStoreSupport */;
@@ -1107,6 +1259,102 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		AD020900000000000000AB00 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				EXECUTABLE_PREFIX = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_DYLIB_INSTALL_NAME = "@rpath/$(TARGET_NAME).dylib";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 15.2;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_INSTALL_OBJC_HEADER = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AD021000000000000000AB00 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				EXECUTABLE_PREFIX = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_DYLIB_INSTALL_NAME = "@rpath/$(TARGET_NAME).dylib";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 15.2;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_INSTALL_OBJC_HEADER = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AD010900000000000000AB00 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				EXECUTABLE_PREFIX = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_DYLIB_INSTALL_NAME = "@rpath/$(TARGET_NAME).dylib";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 15.2;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_INSTALL_OBJC_HEADER = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AD011000000000000000AB00 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				EXECUTABLE_PREFIX = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_DYLIB_INSTALL_NAME = "@rpath/$(TARGET_NAME).dylib";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 15.2;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_INSTALL_OBJC_HEADER = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		173545B12E2C7913001B3B4C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1203,6 +1451,7 @@
 				DYLIB_CURRENT_VERSION = 1;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
 				ENABLE_MODULE_VERIFIER = YES;
+				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
@@ -1246,6 +1495,7 @@
 				DYLIB_CURRENT_VERSION = 1;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
 				ENABLE_MODULE_VERIFIER = YES;
+				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
@@ -2036,6 +2286,24 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		AD020800000000000000AB00 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AD020900000000000000AB00 /* Debug */,
+				AD021000000000000000AB00 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AD010800000000000000AB00 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AD010900000000000000AB00 /* Debug */,
+				AD011000000000000000AB00 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		173545B02E2C7913001B3B4C /* Build configuration list for PBXNativeTarget "SideStoreSupport" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

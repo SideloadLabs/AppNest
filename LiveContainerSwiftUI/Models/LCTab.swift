@@ -61,18 +61,23 @@ struct LCTabLayout {
 
 extension SharedModel {
     var tabs: [LCTab] {
+        let addOnItems = LCUITweakHelper.tabBarItems()
+        // the built-in add-ons keep their usual places; a tab exists only if its dylib registered it
+        func builtIn(_ tag: String, _ addOn: String, _ title: String) -> [LCTab] {
+            guard LCAddOn.isBuiltInEnabled(addOn),
+                  let item = addOnItems.first(where: { $0.tag == tag }) else { return [] }
+            return [LCTab(id: tag, title: title, systemImage: item.tabBarSystemImage, addOnItem: item)]
+        }
         var items: [LCTab] = []
-        if multiLCStatus != 2 && LCAddOn.isBuiltInEnabled(LCAddOn.sources) {
-            items.append(LCTab(id: "sources", title: "lc.tabView.sources".loc, systemImage: "books.vertical"))
+        if multiLCStatus != 2 {
+            items += builtIn("sources", LCAddOn.sources, "lc.tabView.sources".loc)
         }
         items.append(LCTab(id: "apps", title: "lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill"))
         if multiLCStatus != 2 {
             items.append(LCTab(id: "tweaks", title: "lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver"))
         }
-        if LCAddOn.isBuiltInEnabled(LCAddOn.updates) {
-            items.append(LCTab(id: "updates", title: "lc.tabView.updates".loc, systemImage: "arrow.down.circle"))
-        }
-        items += LCUITweakHelper.tabBarItems().map {
+        items += builtIn("updates", LCAddOn.updates, "lc.tabView.updates".loc)
+        items += addOnItems.filter { $0.tag != "sources" && $0.tag != "updates" }.map {
             LCTab(id: $0.tag, title: $0.tabBarText, systemImage: $0.tabBarSystemImage, addOnItem: $0)
         }
         items.append(LCTab(id: "settings", title: "lc.tabView.settings".loc, systemImage: "gearshape.fill"))

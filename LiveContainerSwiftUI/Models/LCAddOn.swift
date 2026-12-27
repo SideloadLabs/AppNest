@@ -2,8 +2,8 @@ import Foundation
 
 final class LCAddOn {
     static let folderName = "UIAddOns"
-    // Compiled into the app (they share the source view model), switched on and off separately.
-    static let sources = "LCSourcesAddOn"
+    // Separate dylibs loaded at launch. The names match the dylib file names.
+    static let sources = "LCSourceManagerAddOn"
     static let updates = "LCUpdatesAddOn"
     static let builtIns = [LCAddOn(name: sources, title: "lc.tabView.sources".loc),
                            LCAddOn(name: updates, title: "lc.tabView.updates".loc)]
