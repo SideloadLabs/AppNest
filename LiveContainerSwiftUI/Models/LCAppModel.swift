@@ -1177,6 +1177,22 @@ class LCAppModel: NSObject, ObservableObject, @unchecked Sendable {
         syncCurrentContainerIDFVWithDeviceSpoofing()
     }
 
+    // Returns the new container's folder name, or nil if the app already has one.
+    @discardableResult
+    func createFirstContainerIfNeeded() -> String? {
+        guard uiContainers.isEmpty else { return nil }
+        let newName = NSUUID().uuidString
+        let newContainer = LCContainer(folderName: newName, name: newName, isShared: uiIsShared)
+        uiContainers.append(newContainer)
+        if uiSelectedContainer == nil {
+            uiSelectedContainer = newContainer;
+        }
+        appInfo.containers = uiContainers;
+        newContainer.makeLCContainerInfoPlist(appIdentifier: appInfo.bundleIdentifier()!, keychainGroupId: Int.random(in: 0..<SharedModel.keychainAccessGroupCount))
+        switchAddonSettingsContainer(to: newName)
+        return newName
+    }
+
     func refreshAddonSettingsContainerSelection() {
         if uiContainers.isEmpty {
             uiAddonSettingsContainerFolderName = ""
@@ -1380,17 +1396,7 @@ class LCAppModel: NSObject, ObservableObject, @unchecked Sendable {
             return
         }
         
-        if uiContainers.isEmpty {
-            let newName = NSUUID().uuidString
-            let newContainer = LCContainer(folderName: newName, name: newName, isShared: uiIsShared)
-            uiContainers.append(newContainer)
-            if uiSelectedContainer == nil {
-                uiSelectedContainer = newContainer;
-            }
-            appInfo.containers = uiContainers;
-            newContainer.makeLCContainerInfoPlist(appIdentifier: appInfo.bundleIdentifier()!, keychainGroupId: Int.random(in: 0..<SharedModel.keychainAccessGroupCount))
-            switchAddonSettingsContainer(to: newName)
-        }
+        createFirstContainerIfNeeded()
         if let containerFolderName {
             uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
         }

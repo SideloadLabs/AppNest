@@ -49,6 +49,7 @@ final class LCAppIconCell: UICollectionViewCell {
     private let name = UILabel()
     private let badges = UIStackView()
     private let selectionMark = UIImageView()
+    private var selection: Bool?
     private let signing = UIView()
     private let ring = CAShapeLayer()
     private let sector = CAShapeLayer()
@@ -123,7 +124,8 @@ final class LCAppIconCell: UICollectionViewCell {
         sector.path = circle(center, radius: fillRadius / 2)
         // top left corner of the icon
         let iconRect = icon.convert(icon.bounds, to: contentView)
-        selectionMark.frame = CGRect(x: iconRect.minX - 6, y: iconRect.minY - 6, width: 24, height: 24)
+        selectionMark.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
+        selectionMark.center = CGPoint(x: iconRect.minX + 6, y: iconRect.minY + 6)
         contentView.bringSubviewToFront(selectionMark)
     }
 
@@ -166,21 +168,56 @@ final class LCAppIconCell: UICollectionViewCell {
     }
 
     // nil while not selecting
-    func setSelection(_ selected: Bool?) {
+    func setSelection(_ selected: Bool?, animated: Bool = false) {
         if selectionMark.superview == nil {
             selectionMark.backgroundColor = .systemBackground
             selectionMark.layer.cornerRadius = 12
+            selectionMark.isHidden = true
             contentView.addSubview(selectionMark)
         }
-        selectionMark.isHidden = selected == nil
-        selectionMark.image = UIImage(systemName: selected == true ? "checkmark.circle.fill" : "circle")
-        selectionMark.tintColor = selected == true ? .systemGreen : .secondaryLabel
+        let changed = selection != selected
+        let wasShown = selection != nil
+        selection = selected
         if selected == true {
             accessibilityTraits.insert(.selected)
         } else {
             accessibilityTraits.remove(.selected)
         }
+        let animate = animated && changed && !UIAccessibility.isReduceMotionEnabled
+        guard let selected else {
+            guard animate && wasShown else {
+                if changed { selectionMark.isHidden = true }
+                return
+            }
+            UIView.animate(withDuration: 0.2, animations: {
+                self.selectionMark.alpha = 0
+                self.selectionMark.transform = CGAffineTransform(scaleX: 0.2, y: 0.2)
+            }, completion: { _ in
+                // selection mode may have started again while fading out
+                if self.selection == nil { self.selectionMark.isHidden = true }
+            })
+            return
+        }
+        selectionMark.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle")
+        selectionMark.tintColor = selected ? .systemGreen : .secondaryLabel
+        selectionMark.isHidden = false
         setNeedsLayout()
+        layoutIfNeeded()
+        guard animate else {
+            selectionMark.layer.removeAllAnimations()
+            selectionMark.alpha = 1
+            selectionMark.transform = .identity
+            return
+        }
+        // grow in when the mode starts, a smaller bounce when an app is picked or unpicked
+        selectionMark.alpha = wasShown ? 1 : 0
+        let scale: CGFloat = wasShown ? 0.6 : 0.2
+        selectionMark.transform = CGAffineTransform(scaleX: scale, y: scale)
+        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.selectionMark.alpha = 1
+            self.selectionMark.transform = .identity
+        }
     }
 
     func setShowsName(_ shows: Bool) {

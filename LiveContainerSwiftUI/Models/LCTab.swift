@@ -88,6 +88,13 @@ extension SharedModel {
         tabs.filter { tabLayout.isVisible($0.id) }
     }
 
+    // Called after the user turns a tab or add-on off.
+    func repairStartupTab() {
+        let available = visibleTabs.map(\.id)
+        guard !available.contains(tabLayout.startupTabID) else { return }
+        tabLayout.startupTabID = available.contains("apps") ? "apps" : "settings"
+    }
+
     func selectStartupTab() {
         let available = Set(visibleTabs.map(\.id))
         let wanted = available.contains(tabLayout.startupTabID) ? tabLayout.startupTabID

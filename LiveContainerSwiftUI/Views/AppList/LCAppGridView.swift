@@ -125,7 +125,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     private func refreshVisibleSelectionAndFooter() {
         for case let cell as LCAppIconCell in collection.visibleCells {
             guard let indexPath = collection.indexPath(for: cell), let model = model(at: indexPath) else { continue }
-            cell.setSelection(selection.map { $0.contains(model) })
+            cell.setSelection(selection.map { $0.contains(model) }, animated: true)
         }
         for case let label as LCAppGridLabel in collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
             label.configure(footer, header: false)

@@ -11,7 +11,10 @@ struct LCAddOnsView: View {
         Form {
             Section {
                 Toggle("lc.addOns.enable".loc, isOn: $enabled)
-                    .onChange(of: enabled) { _ in model.objectWillChange.send() }
+                    .onChange(of: enabled) { _ in
+                        model.objectWillChange.send()
+                        model.repairStartupTab()
+                    }
             } footer: {
                 Text("lc.addOns.restart".loc)
             }
@@ -63,8 +66,11 @@ struct LCAddOnsView: View {
 
     @ViewBuilder
     private func addOnRow(addOn: LCAddOn) -> some View {
+        // greyed out and shown as off while Sources is off; its own setting is kept
+        let blocked = addOn.fileURL == nil && addOn.name == LCAddOn.updates
+            && !(LCAddOn.builtIns.first { $0.name == LCAddOn.sources }?.isEnabled ?? true)
         let toggle = Toggle(isOn: Binding(
-            get: { addOn.isEnabled },
+            get: { !blocked && addOn.isEnabled },
             set: { value in
                 do {
                     try addOn.setEnabled(value)
@@ -74,6 +80,7 @@ struct LCAddOnsView: View {
                 reload()
                 // the tab bar and this screen read the switches from UserDefaults
                 model.objectWillChange.send()
+                model.repairStartupTab()
                 if !model.visibleTabs.contains(where: { $0.id == model.selectedTab.rawValue }) {
                     model.selectStartupTab()
                 }
@@ -81,6 +88,7 @@ struct LCAddOnsView: View {
         )) {
             Text(addOn.title)
         }
+        .disabled(blocked)
 
         if let builder = LCUITweakHelper.settingsPage(forAddOn: addOn.identifier) {
             NavigationLink {
@@ -136,6 +144,7 @@ struct LCTabManagementView: View {
                             get: { model.tabLayout.isVisible(tab.id) },
                             set: { visible in
                                 model.tabLayout.setVisible(visible, for: tab.id)
+                                model.repairStartupTab()
                                 if !visible && model.selectedTab.rawValue == tab.id {
                                     model.selectStartupTab()
                                 }

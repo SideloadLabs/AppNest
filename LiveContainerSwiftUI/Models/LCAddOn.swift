@@ -11,7 +11,9 @@ final class LCAddOn {
     static func isBuiltInEnabled(_ name: String) -> Bool {
         let defaults = UserDefaults.standard
         let master = defaults.object(forKey: "LCAddOnsEnabled") == nil || defaults.bool(forKey: "LCAddOnsEnabled")
-        return master && builtIns.first { $0.name == name }?.isEnabled == true
+        guard master, builtIns.first(where: { $0.name == name })?.isEnabled == true else { return false }
+        // Updates has nothing to check without Sources
+        return name != updates || isBuiltInEnabled(sources)
     }
 
     let name: String

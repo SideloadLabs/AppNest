@@ -1876,6 +1876,9 @@ int LiveContainerMain(int argc, char *argv[]) {
         for (NSString *name in @[@"LCSourceManagerAddOn", @"LCUpdatesAddOn"]) {
             NSNumber *enabled = [lcUserDefaults objectForKey:[@"LCAddOnEnabled." stringByAppendingString:name]];
             if (enabled && !enabled.boolValue) continue;
+            // Updates depends on Sources
+            NSNumber *sourcesEnabled = [lcUserDefaults objectForKey:@"LCAddOnEnabled.LCSourceManagerAddOn"];
+            if ([name isEqualToString:@"LCUpdatesAddOn"] && sourcesEnabled && !sourcesEnabled.boolValue) continue;
             NSString *path = [NSString stringWithFormat:@"@executable_path/Frameworks/%@.dylib", name];
             if (!dlopen(path.UTF8String, RTLD_LAZY)) {
                 NSLog(@"[LC] Failed to load add-on %@: %s", name, dlerror());

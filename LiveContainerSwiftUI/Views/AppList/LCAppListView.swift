@@ -116,15 +116,13 @@ private struct AppListSecondaryToolbarButton: View {
 
     var body: some View {
         if isMultiSelectMode {
-            // Pressable before selecting anything, same as Trash/Lock — but unlike
-            // those, this doesn't arm/change any selection mode first.
             Button {
                 showOptions = true
             } label: {
                 Image(systemName: "bell.slash")
                     .foregroundColor(selectedAppsForDeletion.isEmpty ? .secondary : .primary)
             }
-            .disabled(isDeleting)
+            .disabled(isDeleting || selectedAppsForDeletion.isEmpty)
             .confirmationDialog(
                 "lc.tabView.updates".loc,
                 isPresented: $showOptions,
@@ -379,6 +377,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
 
+    private func gridMenu(for app: LCAppModel) -> UIMenu {
+        let base = actions(for: app).makeContextMenu()
+        guard canEditGrid else { return base }
+        let edit = UIAction(title: "lc.appList.editLayout".loc, image: UIImage(systemName: "square.grid.2x2")) { _ in
+            isEditingGrid = true
+        }
+        return UIMenu(children: base.children + [UIMenu(options: .displayInline, children: [edit])])
+    }
+
     private var gridBody: some View {
         // With nothing saved yet, the current sort order becomes the starting arrangement.
         let apps = gridOrder(hidden: false).restore(filteredApps, id: \.gridIdentifier)
@@ -401,11 +408,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             toggle: { toggleSelection($0) },
             isEditing: $isEditingGrid,
             launch: { launchFromGrid($0) },
-            menu: { actions(for: $0).makeContextMenu() },
+            menu: { gridMenu(for: $0) },
             unlock: { Task { await authenticateUser() } },
             openLink: { await openDroppedLink($0) },
             saveOrder: { gridOrder(hidden: $1).save($0) }
         )
+        // The collection view insets its own content, so an opening sidebar doesn't resize it through SwiftUI.
+        .ignoresSafeArea(.container)
         .background(gridNavigationLink)
         .onChange(of: isMultiSelectMode) { selecting in
             if selecting { isEditingGrid = false }
@@ -658,7 +667,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Button("lc.appList.openLink".loc, systemImage: "link") {
                             Task { await onOpenWebViewTapped() }
                         }
-                        if appListInterfaceStyle != .grid {
+                        if appListInterfaceStyle == .grid {
+                            Button("lc.appList.editLayout".loc, systemImage: "square.grid.2x2") {
+                                isEditingGrid.toggle()
+                            }
+                            .disabled(!canEditGrid)
+                        } else {
                             Menu {
                                 Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
                                     ForEach(AppSortType.allCases, id: \.self) { sortType in
@@ -1286,6 +1300,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         if let appToReplace {
             LCAppModel.copy(fromApp: appToReplace, toAppInfo: finalNewApp)
         } else {
+            // An IPA exported from LiveContainer carries LCAppInfo.plist, including the source app's
+            // data folders. A separate install starts without them and gets its own on first launch.
+            finalNewApp.containerInfo = nil
+            finalNewApp.dataUUID = nil
             // enable SDK version spoof by default
             finalNewApp.spoofSDKVersion = true
             // Set TweakLoader defaults for new apps (disable by default for security)
@@ -1309,6 +1327,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             } else {
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+                // a duplicate gets its own data folder right away; the original keeps its folder
+                if !sameBundleIdApp.isEmpty, let folderName = newAppModel.createFirstContainerIfNeeded() {
+                    sharedModel.appDataFolderNames.append(folderName)
+                }
                 sharedModel.apps.append(newAppModel)
             }
             self.sharedModel.syncSharedGuestURLIndex()
