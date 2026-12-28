@@ -26,6 +26,8 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     private var editingLayout = false
     // non-nil while multi-selecting
     private var selection: Set<LCAppModel>?
+    // what the cells currently draw, to tell a real change from a repeated update
+    private var contentSignature: [String] = []
     let collection = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
 
     override init() {
@@ -68,6 +70,18 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         if let hidden {
             next.append(skeletonCount > 0 ? Array(repeating: nil, count: skeletonCount) : hidden)
         }
+        let signature = next.joined().map { $0?.gridSignature ?? "" }
+        // SwiftUI calls this repeatedly, e.g. while the sidebar turns into a tab bar.
+        // Reloading every icon each time makes that transition stutter.
+        if groups == next && signature == contentSignature && self.columns == columns
+            && self.darkIcon == darkIcon && self.showLabels == showLabels {
+            self.footer = footer
+            self.selection = selection
+            collection.dragInteractionEnabled = canEditLayout
+            refreshVisibleSelectionAndFooter()
+            return
+        }
+        contentSignature = signature
         let animate = animateChanges && collection.window != nil && !UIAccessibility.isReduceMotionEnabled
             && self.columns == columns && self.darkIcon == darkIcon && self.showLabels == showLabels && groups != next
         self.columns = columns
@@ -105,6 +119,16 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
             for case let label as LCAppGridLabel in collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
                 label.configure(footer, header: false)
             }
+        }
+    }
+
+    private func refreshVisibleSelectionAndFooter() {
+        for case let cell as LCAppIconCell in collection.visibleCells {
+            guard let indexPath = collection.indexPath(for: cell), let model = model(at: indexPath) else { continue }
+            cell.setSelection(selection.map { $0.contains(model) })
+        }
+        for case let label as LCAppGridLabel in collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
+            label.configure(footer, header: false)
         }
     }
 
@@ -288,6 +312,11 @@ extension LCAppGrid: UIGestureRecognizerDelegate {
 }
 
 extension LCAppModel {
+    // everything an icon cell draws that can change without the model being replaced
+    var gridSignature: String {
+        "\(ObjectIdentifier(appInfo))|\(displayName)|\(iconRevision)|\(uiIsLocked)|\(uiIsShared)|\(uiIsJITNeeded)|\(uiIs32bit)"
+    }
+
     var gridIdentifier: String {
         LCAppGridOrder.identifier(bundleID: bundleIdentifier, relativePath: appInfo.relativeBundlePath ?? "")
     }

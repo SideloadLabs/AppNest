@@ -960,13 +960,13 @@ class LCAppModel: NSObject, ObservableObject, @unchecked Sendable {
         self.uiDeviceSpoofLowPowerMode = appInfo.deviceSpoofLowPowerMode
         self.uiDeviceSpoofLowPowerModeValue = appInfo.deviceSpoofLowPowerModeValue
 
+        super.init()
         for container in uiContainers {
             if container.folderName == uiDefaultDataFolder {
                 self.uiSelectedContainer = container;
                 break
             }
         }
-        super.init()
         self.refreshAddonSettingsContainerSelection()
     }
 
