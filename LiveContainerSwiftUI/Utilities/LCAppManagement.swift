@@ -43,23 +43,23 @@ extension SharedModel {
 @MainActor
 extension LCUITweakHelper {
     @objc
-    public static func apps() -> [LCAppModel] {
+    static func apps() -> [LCAppModel] {
         return DataManager.shared.model.apps
     }
     
     @objc
-    public static func hiddenApps() -> [LCAppModel] {
+    static func hiddenApps() -> [LCAppModel] {
         return DataManager.shared.model.hiddenApps
     }
     
     @objc
-    public static func arm32EmuApps() -> [LCAppModel] {
+    static func arm32EmuApps() -> [LCAppModel] {
         return DataManager.shared.model.arm32EmuApps
     }
     
     // note on calling these 3 api: You are fully responsible for installing(signing) the app and seting up the LCAppModel right.
     // Call these 3 apis to make the app be (un)registered lc-wide so other part of lc can handle the app correctly
-    public static func addApp(_ app: LCAppModel) {
+    static func addApp(_ app: LCAppModel) {
         if app.uiIsHidden {
             DataManager.shared.model.hiddenApps.append(app)
         } else {
@@ -68,13 +68,13 @@ extension LCUITweakHelper {
         DataManager.shared.model.refreshAppIndexes()
     }
 
-    public static func removeApp(_ app: LCAppModel) {
+    static func removeApp(_ app: LCAppModel) {
         DataManager.shared.model.apps.removeAll { $0 === app }
         DataManager.shared.model.hiddenApps.removeAll { $0 === app }
         DataManager.shared.model.refreshAppIndexes()
     }
     
-    public static func updateVisibility(_ app: LCAppModel) {
+    static func updateVisibility(_ app: LCAppModel) {
         DataManager.shared.model.updateVisibility(of: app)
         DataManager.shared.model.refreshAppIndexes()
     }

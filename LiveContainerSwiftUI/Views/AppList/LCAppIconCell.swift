@@ -48,6 +48,7 @@ final class LCAppIconCell: UICollectionViewCell {
     private let icon = UIImageView()
     private let name = UILabel()
     private let badges = UIStackView()
+    private let selectionMark = UIImageView()
     private let signing = UIView()
     private let ring = CAShapeLayer()
     private let sector = CAShapeLayer()
@@ -120,6 +121,10 @@ final class LCAppIconCell: UICollectionViewCell {
         ring.path = circle(center, radius: radius)
         sector.lineWidth = fillRadius
         sector.path = circle(center, radius: fillRadius / 2)
+        // top left corner of the icon
+        let iconRect = icon.convert(icon.bounds, to: contentView)
+        selectionMark.frame = CGRect(x: iconRect.minX - 6, y: iconRect.minY - 6, width: 24, height: 24)
+        contentView.bringSubviewToFront(selectionMark)
     }
 
     private func circle(_ center: CGPoint, radius: CGFloat) -> CGPath {
@@ -157,6 +162,24 @@ final class LCAppIconCell: UICollectionViewCell {
             .sink { [weak self] active, progress in
                 self?.updateSigning(active, progress)
             }
+        setNeedsLayout()
+    }
+
+    // nil while not selecting
+    func setSelection(_ selected: Bool?) {
+        if selectionMark.superview == nil {
+            selectionMark.backgroundColor = .systemBackground
+            selectionMark.layer.cornerRadius = 12
+            contentView.addSubview(selectionMark)
+        }
+        selectionMark.isHidden = selected == nil
+        selectionMark.image = UIImage(systemName: selected == true ? "checkmark.circle.fill" : "circle")
+        selectionMark.tintColor = selected == true ? .systemGreen : .secondaryLabel
+        if selected == true {
+            accessibilityTraits.insert(.selected)
+        } else {
+            accessibilityTraits.remove(.selected)
+        }
         setNeedsLayout()
     }
 

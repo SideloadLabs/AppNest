@@ -363,11 +363,20 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     private var canEditGrid: Bool {
-        sharedModel.multiLCStatus == 0 && searchContext.debouncedQuery.isEmpty
+        sharedModel.multiLCStatus == 0 && searchContext.debouncedQuery.isEmpty && !isMultiSelectMode
     }
 
     private func gridOrder(hidden: Bool) -> LCAppGridOrder {
         LCAppGridOrder(hidden: hidden, defaults: LCUtils.appGroupUserDefault, canWrite: canEditGrid)
+    }
+
+    private func toggleSelection(_ app: LCAppModel) {
+        guard isMultiSelectMode, !isDeleting else { return }
+        if selectedAppsForDeletion.contains(app) {
+            selectedAppsForDeletion.remove(app)
+        } else {
+            selectedAppsForDeletion.insert(app)
+        }
     }
 
     private var gridBody: some View {
@@ -388,6 +397,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             showLabels: appGridShowLabels,
             columns: iconColumns,
             canEditLayout: canEditGrid,
+            selection: isMultiSelectMode ? selectedAppsForDeletion : nil,
+            toggle: { toggleSelection($0) },
             isEditing: $isEditingGrid,
             launch: { launchFromGrid($0) },
             menu: { actions(for: $0).makeContextMenu() },
@@ -396,6 +407,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             saveOrder: { gridOrder(hidden: $1).save($0) }
         )
         .background(gridNavigationLink)
+        .onChange(of: isMultiSelectMode) { selecting in
+            if selecting { isEditingGrid = false }
+        }
         .background {
             if let gridActions {
                 Color.clear
@@ -455,7 +469,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         ZStack(alignment: .bottom) {
         NavigationView {
             Group {
-            if appListInterfaceStyle == .grid && !isMultiSelectMode {
+            if appListInterfaceStyle == .grid {
                 gridBody
             } else {
             ScrollView {

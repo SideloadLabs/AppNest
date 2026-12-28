@@ -12,6 +12,8 @@ struct LCAppGridContainer: UIViewRepresentable {
     var showLabels: Bool
     var columns: Int
     var canEditLayout: Bool
+    var selection: Set<LCAppModel>?
+    var toggle: (LCAppModel) -> Void
     @Binding var isEditing: Bool
     var launch: (LCAppModel) -> Void
     var menu: (LCAppModel) -> UIMenu
@@ -33,6 +35,7 @@ struct LCAppGridContainer: UIViewRepresentable {
         func launch(_ app: LCAppModel) { view.launch(app) }
         func menu(for app: LCAppModel) -> UIMenu { view.menu(app) }
         func unlockHiddenApps() { view.unlock() }
+        func toggleSelection(_ app: LCAppModel) { view.toggle(app) }
         func promptForLink(_ link: String) async { await view.openLink(link) }
         func saveOrder(_ identifiers: [String], hidden: Bool) { view.saveOrder(identifiers, hidden) }
 
@@ -54,7 +57,7 @@ struct LCAppGridContainer: UIViewRepresentable {
         context.coordinator.view = self
         let grid = context.coordinator.grid
         grid.display(apps, hidden: hidden, skeletonCount: lockedCount, footer: footer,
-                     darkIcon: darkIcon, showLabels: showLabels, columns: columns, animateChanges: true)
+                     darkIcon: darkIcon, showLabels: showLabels, columns: columns, selection: selection, animateChanges: true)
         grid.setEditingLayout(isEditing && canEditLayout)
     }
 }

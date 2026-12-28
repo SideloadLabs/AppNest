@@ -6,6 +6,7 @@ protocol LCAppGridHost: AnyObject {
     func launch(_ app: LCAppModel)
     func menu(for app: LCAppModel) -> UIMenu
     func unlockHiddenApps()
+    func toggleSelection(_ app: LCAppModel)
     func setEditing(_ editing: Bool, animated: Bool)
     func promptForLink(_ link: String) async
     func saveOrder(_ identifiers: [String], hidden: Bool)
@@ -23,6 +24,8 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     private var showLabels = true
     private var canEditLayout: Bool { controller?.canEditLayout == true }
     private var editingLayout = false
+    // non-nil while multi-selecting
+    private var selection: Set<LCAppModel>?
     let collection = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
 
     override init() {
@@ -60,7 +63,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     }
 
     func display(_ apps: [LCAppModel], hidden: [LCAppModel]?, skeletonCount: Int, footer: String,
-                 darkIcon: Bool, showLabels: Bool, columns: Int, animateChanges: Bool) {
+                 darkIcon: Bool, showLabels: Bool, columns: Int, selection: Set<LCAppModel>?, animateChanges: Bool) {
         var next: [[LCAppModel?]] = [apps]
         if let hidden {
             next.append(skeletonCount > 0 ? Array(repeating: nil, count: skeletonCount) : hidden)
@@ -71,6 +74,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         self.darkIcon = darkIcon
         self.showLabels = showLabels
         self.footer = footer
+        self.selection = selection
         collection.dragInteractionEnabled = canEditLayout
         guard animate else {
             groups = next
@@ -154,6 +158,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         cell.configure(model, darkIcon: darkIcon)
         cell.setShowsName(showLabels)
         cell.setEditingLayout(editingLayout)
+        cell.setSelection(selection.map { $0.contains(model) })
         return cell
     }
 
@@ -161,7 +166,11 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         collectionView.deselectItem(at: indexPath, animated: false)
         guard !editingLayout else { return }
         if let model = model(at: indexPath) {
-            controller?.launch(model)
+            if selection != nil {
+                controller?.toggleSelection(model)
+            } else {
+                controller?.launch(model)
+            }
         } else {
             controller?.unlockHiddenApps()
         }
@@ -170,7 +179,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     func collectionView(_ collectionView: UICollectionView,
                         contextMenuConfigurationForItemAt indexPath: IndexPath,
                         point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let model = model(at: indexPath), !editingLayout, !model.isAppRunning, !model.isSigningInProgress else { return nil }
+        guard let model = model(at: indexPath), selection == nil, !editingLayout, !model.isAppRunning, !model.isSigningInProgress else { return nil }
         return UIContextMenuConfiguration(identifier: indexPath as NSIndexPath, previewProvider: nil) { [weak self] _ in
             self?.controller?.menu(for: model)
         }
