@@ -70,6 +70,10 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         if let hidden {
             next.append(skeletonCount > 0 ? Array(repeating: nil, count: skeletonCount) : hidden)
         }
+        if self.selection == nil && selection != nil {
+            // next run loop turn: the cells are settled by then, and SwiftUI's update is over
+            DispatchQueue.main.async { [weak self] in self?.animateSelectionMarksIn() }
+        }
         let signature = next.joined().map { $0?.gridSignature ?? "" }
         // SwiftUI calls this repeatedly, e.g. while the sidebar turns into a tab bar.
         // Reloading every icon each time makes that transition stutter.
@@ -119,6 +123,14 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
             for case let label as LCAppGridLabel in collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
                 label.configure(footer, header: false)
             }
+        }
+    }
+
+    private func animateSelectionMarksIn() {
+        guard selection != nil else { return }
+        collection.layoutIfNeeded()
+        for case let cell as LCAppIconCell in collection.visibleCells {
+            cell.animateSelectionMarkIn()
         }
     }
 
@@ -333,8 +345,9 @@ private final class LCAppGridLabel: UICollectionReusableView {
         label.numberOfLines = 0
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            // centre in the visible area: the sidebar can cover part of the grid's width
+            label.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         ])

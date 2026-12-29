@@ -204,20 +204,43 @@ final class LCAppIconCell: UICollectionViewCell {
         setNeedsLayout()
         layoutIfNeeded()
         guard animate else {
-            selectionMark.layer.removeAllAnimations()
+            // a repeated update must not cut off an animation that is still running
+            if changed {
+                selectionMark.layer.removeAllAnimations()
+                selectionMark.alpha = 1
+                selectionMark.transform = .identity
+            }
+            return
+        }
+        // entering the mode is animated by animateSelectionMarkIn
+        guard wasShown else {
             selectionMark.alpha = 1
             selectionMark.transform = .identity
             return
         }
-        // grow in when the mode starts, a smaller bounce when an app is picked or unpicked
-        selectionMark.alpha = wasShown ? 1 : 0
-        let scale: CGFloat = wasShown ? 0.6 : 0.2
-        selectionMark.transform = CGAffineTransform(scaleX: scale, y: scale)
+        selectionMark.alpha = 1
+        selectionMark.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
         UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0,
                        options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.selectionMark.alpha = 1
             self.selectionMark.transform = .identity
         }
+    }
+
+    // Core Animation, so it still plays if UIKit animations are off during a SwiftUI update.
+    func animateSelectionMarkIn() {
+        guard selection != nil else { return }
+        let grow = CASpringAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.2
+        grow.toValue = 1
+        grow.damping = 12
+        grow.duration = grow.settlingDuration
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = 0.2
+        selectionMark.layer.add(grow, forKey: "LCSelectionGrow")
+        selectionMark.layer.add(fade, forKey: "LCSelectionFade")
     }
 
     func setShowsName(_ shows: Bool) {
