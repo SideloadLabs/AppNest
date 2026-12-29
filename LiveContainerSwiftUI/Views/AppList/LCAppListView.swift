@@ -37,6 +37,11 @@ struct AppReplaceOption : Hashable {
     var appToReplace: LCAppModel?
 }
 
+// Which data folder a duplicate install uses; nil means a new one, made when it is first opened.
+struct DuplicateFolderChoice : Hashable {
+    var source: LCAppModel?
+}
+
 /// Dedicated view that observes LCAppModel so @Published isSigningInProgress
 /// and signProgress changes cause re-renders even when called from a non-observed context.
 struct AppSigningProgressBar: View {
@@ -165,6 +170,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @State var installOptions: [AppReplaceOption]
     @StateObject var installReplaceAlert = AlertHelper<AppReplaceOption>()
+    @StateObject var duplicateFolderAlert = AlertHelper<DuplicateFolderChoice>()
+    @State private var folderSources: [LCAppModel] = []
     
     @State var webViewOpened = false
     @State var webViewURL : URL = URL(string: "about:blank")!
@@ -753,6 +760,25 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         } message: {
             Text("lc.appList.installReplaceTip".loc)
         }
+        .alert("lc.appList.duplicateFolder".loc, isPresented: $duplicateFolderAlert.show) {
+            ForEach(folderSources, id: \.self) { source in
+                Button {
+                    duplicateFolderAlert.close(result: DuplicateFolderChoice(source: source))
+                } label: {
+                    Text("lc.appList.duplicateFolderSame %@".localizeWithFormat(folderLabel(source)))
+                }
+            }
+            Button {
+                duplicateFolderAlert.close(result: DuplicateFolderChoice(source: nil))
+            } label: {
+                Text("lc.appList.duplicateFolderNew".loc)
+            }
+            Button("lc.appList.abortInstallation".loc, role: .cancel) {
+                duplicateFolderAlert.close(result: nil)
+            }
+        } message: {
+            Text("lc.appList.duplicateFolderTip".loc)
+        }
         .alert("lc.webView.runApp".loc, isPresented: $runWhenMultitaskAlert.show) {
             Button(role: .destructive) {
                 runWhenMultitaskAlert.close(result: true)
@@ -1244,6 +1270,28 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
         }
 
+        // Installing a duplicate: ask which data folder it should use.
+        var folderSource: LCAppModel?
+        if appToReplace == nil {
+            // apps that were never opened have no folder to share yet
+            let candidates = sameBundleIdApp.filter { $0.appInfo.dataUUID != nil }
+            if !candidates.isEmpty {
+                await MainActor.run { folderSources = candidates }
+                // the previous alert has to finish dismissing first
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard let choice = await duplicateFolderAlert.open() else {
+                    self.installprogressVisible = false
+                    try fm.removeItem(at: payloadPath)
+                    return
+                }
+                folderSource = choice.source
+                // a shared app's folder is only reachable from another shared app
+                if let folderSource, folderSource.uiIsShared {
+                    outputFolder = LCPath.lcGroupBundlePath.appendingPathComponent(appRelativePath)
+                }
+            }
+        }
+
         // If updating an existing app: show progress bar on its banner.
         // Set synchronously on main actor so the UI updates before file move.
         if let appToReplace {
@@ -1304,6 +1352,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // data folders. A separate install starts without them and gets its own on first launch.
             finalNewApp.containerInfo = nil
             finalNewApp.dataUUID = nil
+            if let folderSource {
+                finalNewApp.containerInfo = folderSource.appInfo.containerInfo
+                finalNewApp.dataUUID = folderSource.appInfo.dataUUID
+                finalNewApp.isShared = folderSource.uiIsShared
+            }
             // enable SDK version spoof by default
             finalNewApp.spoofSDKVersion = true
             // Set TweakLoader defaults for new apps (disable by default for security)
@@ -1327,10 +1380,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             } else {
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
-                // a duplicate gets its own data folder right away; the original keeps its folder
-                if !sameBundleIdApp.isEmpty, let folderName = newAppModel.createFirstContainerIfNeeded() {
-                    sharedModel.appDataFolderNames.append(folderName)
-                }
                 sharedModel.apps.append(newAppModel)
             }
             self.sharedModel.syncSharedGuestURLIndex()
@@ -1338,6 +1387,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
     
+    private func folderLabel(_ app: LCAppModel) -> String {
+        let containers = app.appInfo.containers
+        let folder = containers.first { $0.folderName == app.appInfo.dataUUID }?.name ?? app.appInfo.dataUUID ?? ""
+        return "\(app.displayName): \(folder)"
+    }
+
     func startInstallFromUrl() async {
         guard let installUrlStr = await installUrlInput.open(), installUrlStr.count > 0 else {
             return
@@ -2093,7 +2148,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         let appsToDelete = selectedAppsForDeletion
         let removeData = deleteAppData
         // Snapshot container info before deletion (bundle removal would make re-reading unreliable)
-        let containerSnapshots: [LCAppModel: [LCContainer]] = Dictionary(uniqueKeysWithValues: appsToDelete.map { ($0, $0.appInfo.containers) })
+        let stillUsed = sharedModel.dataFolderNames(usedByAppsOtherThan: Set(appsToDelete))
+        let containerSnapshots: [LCAppModel: [LCContainer]] = Dictionary(uniqueKeysWithValues: appsToDelete.map { ($0, $0.appInfo.containers.filter { !stillUsed.contains($0.folderName) }) })
         let legacyUUIDs: [LCAppModel: String?] = Dictionary(uniqueKeysWithValues: appsToDelete.map { ($0, $0.appInfo.dataUUID) })
         
         await MainActor.run { isDeleting = true }
@@ -2123,7 +2179,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     }
                     // Legacy: handle apps whose containerInfo was nil but dataUUID exists.
                     // Bootstrap stores these under both private and shared data paths.
-                    if let legacyUUID = legacyUUIDs[app] ?? nil {
+                    if let legacyUUID = legacyUUIDs[app] ?? nil, !stillUsed.contains(legacyUUID) {
                         let privateLegacy = LCPath.dataPath.appendingPathComponent(legacyUUID)
                         try? fm.removeItem(at: privateLegacy)
 

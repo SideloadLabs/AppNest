@@ -166,6 +166,18 @@ class SharedModel: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
+    // Duplicate installs can share data folders.
+    func dataFolderNames(usedByAppsOtherThan removed: Set<LCAppModel>) -> Set<String> {
+        var names = Set<String>()
+        for app in apps + hiddenApps where !removed.contains(app) {
+            names.formUnion(app.appInfo.containers.map(\.folderName))
+            if let dataUUID = app.appInfo.dataUUID {
+                names.insert(dataUUID)
+            }
+        }
+        return names
+    }
+
     func syncSharedGuestURLIndex() {
         guard multiLCStatus != 2 else {
             return

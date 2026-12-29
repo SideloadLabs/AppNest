@@ -326,7 +326,8 @@ final class LCAppBannerActions: ObservableObject {
             }
 
             var doRemoveAppFolder = false
-            let containers = appInfo.containers
+            let stillUsed = DataManager.shared.model.dataFolderNames(usedByAppsOtherThan: [model])
+            let containers = appInfo.containers.filter { !stillUsed.contains($0.folderName) }
             if !containers.isEmpty {
                 doRemoveAppFolder = await presentAppFolderRemovalAlert()
             }

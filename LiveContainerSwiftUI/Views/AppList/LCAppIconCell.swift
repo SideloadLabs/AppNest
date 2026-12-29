@@ -183,7 +183,7 @@ final class LCAppIconCell: UICollectionViewCell {
         } else {
             accessibilityTraits.remove(.selected)
         }
-        let animate = animated && changed && !UIAccessibility.isReduceMotionEnabled
+        let animate = animated && changed
         guard let selected else {
             guard animate && wasShown else {
                 if changed { selectionMark.isHidden = true }
@@ -261,7 +261,7 @@ final class LCAppIconCell: UICollectionViewCell {
     func setEditingLayout(_ editing: Bool) {
         editingLayout = editing
         let key = "LCEditLayout"
-        guard editing, !UIAccessibility.isReduceMotionEnabled, !lifted else {
+        guard editing, !lifted else {
             contentView.layer.removeAnimation(forKey: key)
             return
         }

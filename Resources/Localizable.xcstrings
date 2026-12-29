@@ -36033,6 +36033,50 @@
           }
         }
       }
+    },
+    "lc.appList.duplicateFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data Folder"
+          }
+        }
+      }
+    },
+    "lc.appList.duplicateFolderSame %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use same folder (%@)"
+          }
+        }
+      }
+    },
+    "lc.appList.duplicateFolderNew": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New folder on first open"
+          }
+        }
+      }
+    },
+    "lc.appList.duplicateFolderTip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which data folder should this copy use?"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
