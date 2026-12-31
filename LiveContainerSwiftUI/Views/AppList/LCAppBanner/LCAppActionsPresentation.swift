@@ -1,5 +1,4 @@
-//  LCAppBanner.swift LiveContainerSwiftUI  Public entry point. Renders either the pure-SwiftUI grid icon or
-// the UIKit-backed list banner (LCAppBannerViewController), and owns the sheets/alerts driven
+// The app delegate protocol and the alerts and sheets that app menu actions present.
 
 import Foundation
 import SwiftUI
@@ -11,45 +10,6 @@ protocol LCAppBannerDelegate {
     func installMdm(data: Data)
     func openNavigationView(view: AnyView)
     func promptForGeneratedIconStyle(hasCustomIcon: Bool) async -> GeneratedIconStyle?
-}
-
-struct LCAppBanner: View {
-    @ObservedObject var model: LCAppModel
-    @StateObject private var actions: LCAppBannerActions
-
-    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
-    @EnvironmentObject var sharedModel: SharedModel
-
-    var updateAction: (() -> Void)?
-
-    init(appModel: LCAppModel, delegate: LCAppBannerDelegate, appDataFolders: Binding<[String]>, tweakFolders: Binding<[String]>, updateAction: (() -> Void)? = nil) {
-        self.model = appModel
-        _actions = StateObject(wrappedValue: LCAppBannerActions(model: appModel, delegate: delegate, appDataFolders: appDataFolders, tweakFolders: tweakFolders, updateAction: updateAction))
-        self.updateAction = updateAction
-    }
-
-    var body: some View {
-        LCAppBannerRepresentable(actions: actions)
-            .frame(height: LCAppBannerRootView.bannerHeight)
-        .onChange(of: darkModeIcon) { newVal in
-            actions.darkModeIcon = newVal
-            actions.refreshIconIfNeeded()
-        }
-        .modifier(LCAppActionsPresentation(actions: actions))
-    }
-
-}
-
-private struct LCAppBannerRepresentable: UIViewControllerRepresentable {
-    @ObservedObject var actions: LCAppBannerActions
-
-    func makeUIViewController(context: Context) -> LCAppBannerViewController {
-        LCAppBannerViewController(actions: actions)
-    }
-
-    func updateUIViewController(_ uiViewController: LCAppBannerViewController, context: Context) {
-        uiViewController.actions = actions
-    }
 }
 
 private struct LCAppBannerBinaryExportSheet: View {
@@ -136,39 +96,6 @@ private struct LCAppBannerBinaryExportSheet: View {
             }
         }
         .navigationViewStyle(.stack)
-    }
-}
-
-struct LCAppSkeletonBanner: View {
-    var body: some View {
-        HStack {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.gray.opacity(0.3))
-                .frame(width: 60, height: 60)
-
-            VStack(alignment: .leading, spacing: 5) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.gray.opacity(0.3))
-                    .frame(width: 100, height: 16)
-
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.gray.opacity(0.3))
-                    .frame(width: 150, height: 12)
-
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.gray.opacity(0.3))
-                    .frame(width: 120, height: 8)
-            }
-
-            Spacer()
-
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.gray.opacity(0.3))
-                .frame(width: 70, height: 32)
-        }
-        .padding()
-        .frame(height: 88)
-        .background(RoundedRectangle(cornerRadius: 22).fill(Color.gray.opacity(0.1)))
     }
 }
 

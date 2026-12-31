@@ -155,7 +155,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var helpPresent = false
     
     @EnvironmentObject private var sharedModel : SharedModel
-    @EnvironmentObject private var sharedAppSortManager : LCAppSortManager
+    // nil is the custom (hand-arranged) order
+    @AppStorage("LCAppListSortOrder", store: LCUtils.appGroupUserDefault) private var listSort: LCAppSortOrder?
     
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
@@ -188,11 +189,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var isDrainingInstallQueue = false
 
     var sortedApps: [LCAppModel] {
-        return sharedAppSortManager.sortedApps
+        sorted(sharedModel.apps)
     }
     
     var sortedHiddenApps: [LCAppModel] {
-        return sharedAppSortManager.sortedHiddenApps
+        sorted(sharedModel.hiddenApps)
+    }
+
+    // Sorting applies to the list; the grid is always arranged by hand.
+    private func sorted(_ apps: [LCAppModel]) -> [LCAppModel] {
+        guard appListInterfaceStyle == .list, let listSort else { return apps }
+        return apps.sorted(by: listSort.precedes)
     }
     
     var filteredApps: [LCAppModel] {
@@ -351,7 +358,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // Rearranging edits the custom order, so the list switches to it.
     private func startEditingLayout() {
         if appListInterfaceStyle == .list {
-            sharedAppSortManager.appSortType = .custom
+            listSort = nil
         }
         isEditingGrid = true
     }
@@ -359,7 +366,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     private var gridBody: some View {
         // With nothing saved yet, the current sort order becomes the starting arrangement.
         // The grid is always arranged by hand; the list is too when its sort is "custom".
-        let manual = appListInterfaceStyle == .grid || sharedAppSortManager.appSortType == .custom
+        let manual = appListInterfaceStyle == .grid || listSort == nil
         let apps = manual ? gridOrder(hidden: false).restore(filteredApps, id: \.gridIdentifier) : filteredApps
         let hiddenApps = manual ? gridOrder(hidden: true).restore(filteredHiddenApps, id: \.gridIdentifier) : filteredHiddenApps
         let unlocked = sharedModel.isHiddenAppUnlocked
@@ -580,10 +587,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                         if appListInterfaceStyle == .list {
                             Menu {
-                                Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                                    ForEach(AppSortType.allCases, id: \.self) { sortType in
-                                        Label(sortType.displayName, systemImage: sortType.systemImage)
-                                            .tag(sortType)
+                                Picker("Sort by", selection: $listSort) {
+                                    Label("lc.appList.sort.custom".loc, systemImage: "list.bullet")
+                                        .tag(LCAppSortOrder?.none)
+                                    ForEach(LCAppSortOrder.allCases, id: \.self) { order in
+                                        Text(order.title).tag(Optional(order))
                                     }
                                 }
                             } label: {

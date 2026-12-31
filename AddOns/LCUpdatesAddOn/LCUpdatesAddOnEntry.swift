@@ -12,7 +12,6 @@ final class LCUpdatesAddOnEntry: NSObject {
         let root = LCUpdatesView()
             .environmentObject(model)
             .environmentObject(model.downloadHelper)
-            .environmentObject(LCAppSortManager.shared)
         return UIHostingController(rootView: root)
     }
 }

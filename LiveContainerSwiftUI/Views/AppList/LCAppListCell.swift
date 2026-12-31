@@ -144,7 +144,7 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
         name.accessibilityValue = icon.configure(model, darkIcon: darkIcon)
         applyColors(model, darkIcon: darkIcon)
         location = model.uiSpoofGPS && model.uiSelectedContainer != nil
-            ? LCAppBannerRootView.locationDisplayText(model: model) : nil
+            ? LCAppRowStyle.locationDisplayText(model: model) : nil
         version.text = "\(model.version) - \(model.bundleIdentifier)"
         progressObservation = model.$isSigningInProgress.combineLatest(model.$signProgress)
             .receive(on: DispatchQueue.main)
@@ -179,7 +179,7 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
     // custom colour if set, otherwise the icon's main colour, as the banner did
     private func applyColors(_ model: LCAppModel, darkIcon: Bool) {
         let custom = model.uiCustomColor.map { UIColor($0) }
-        let main = custom ?? LCAppBannerRootView.extractMainHueColor(
+        let main = custom ?? LCAppRowStyle.extractMainHueColor(
             appInfo: model.appInfo, icon: model.appInfo.iconIsDarkIcon(darkIcon) ?? UIImage(), darkModeIcon: darkIcon)
         let dynamic = LCUtils.appGroupUserDefault.object(forKey: "dynamicColors") as? Bool ?? true
         let accent = dynamic ? main : (UIColor(named: "FontColor") ?? .systemBlue)

@@ -12,7 +12,6 @@ final class LCSourcesAddOnEntry: NSObject {
         let root = LCSourcesScreen()
             .environmentObject(model)
             .environmentObject(model.downloadHelper)
-            .environmentObject(LCAppSortManager.shared)
         return UIHostingController(rootView: root)
     }
 }

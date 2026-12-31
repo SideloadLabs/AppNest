@@ -12,6 +12,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     
     init() {
         LCAppListInterfaceStyle.migrate()
+        LCAppSortOrder.migrate()
         DataManager.shared.model.selectStartupTab()
         let fm = FileManager()
         var tempApps: [LCAppModel] = []
@@ -124,7 +125,6 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             LCTabView()
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .environmentObject(DataManager.shared.model)
-                .environmentObject(LCAppSortManager.shared)
         }
         
         if UIApplication.shared.supportsMultipleScenes, #available(iOS 16.1, *) {
