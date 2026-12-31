@@ -346,7 +346,7 @@ private struct LCSourceCompactRow: View {
 /// source, the combined "All Repositories" view. Replaces the old inline expand-in-place list.
 private struct LCSourceDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .grid
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) private var appGridShowLabels = false
     let items: [AltStoreSourcesViewModel.SourceItem]
     @ObservedObject var viewModel: AltStoreSourcesViewModel

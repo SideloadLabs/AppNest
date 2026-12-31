@@ -6,7 +6,7 @@ import SwiftUI
 
 struct LCUpdatesView: View {
     @EnvironmentObject private var sharedModel: SharedModel
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) private var interfaceStyle: LCAppListInterfaceStyle = .grid
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) private var appGridShowLabels = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 

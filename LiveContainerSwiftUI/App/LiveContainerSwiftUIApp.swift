@@ -11,6 +11,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     init() {
+        LCAppListInterfaceStyle.migrate()
         DataManager.shared.model.selectStartupTab()
         let fm = FileManager()
         var tempApps: [LCAppModel] = []

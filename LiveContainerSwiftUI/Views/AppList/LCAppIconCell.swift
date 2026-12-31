@@ -16,6 +16,9 @@ private func iconCornerRadius(_ side: CGFloat) -> CGFloat {
 
 // A locked item never receives an app model, icon or accessibility label containing its name.
 final class LCAppSkeletonCell: UICollectionViewCell {
+    var layout = LCAppListLayout.grid {
+        didSet { setNeedsLayout() }
+    }
     private let icon = UIView()
     private let caption = UIView()
 
@@ -37,109 +40,61 @@ final class LCAppSkeletonCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        icon.frame = iconFrame(in: bounds)
+        if layout == .list {
+            let side = LCAppListCell.iconSide
+            let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            icon.frame = CGRect(x: rtl ? bounds.width - side : 0, y: bounds.midY - side / 2, width: side, height: side)
+            let width = min(140, bounds.width * 0.45)
+            let x = rtl ? icon.frame.minX - LCAppListCell.spacing - width : icon.frame.maxX + LCAppListCell.spacing
+            caption.frame = CGRect(x: x, y: bounds.midY - 5, width: width, height: 10)
+        } else {
+            icon.frame = iconFrame(in: bounds)
+            let width = floor(icon.bounds.width * 0.8)
+            caption.frame = CGRect(x: floor((bounds.width - width) / 2), y: icon.frame.maxY + 9, width: width, height: 10)
+        }
         icon.layer.cornerRadius = iconCornerRadius(icon.bounds.width)
-        let width = floor(icon.bounds.width * 0.8)
-        caption.frame = CGRect(x: floor((bounds.width - width) / 2), y: icon.frame.maxY + 9, width: width, height: 10)
     }
 }
 
-final class LCAppIconCell: UICollectionViewCell {
-    private let icon = UIImageView()
-    private let name = UILabel()
+final class LCAppIconView: UIView {
+    let imageView = UIImageView()
     private let badges = UIStackView()
-    private let selectionMark = UIImageView()
-    private var selection: Bool?
-    private let signing = UIView()
-    private let ring = CAShapeLayer()
-    private let sector = CAShapeLayer()
-    private var observation: AnyCancellable?
-    private var status = ""
-    private var editingLayout = false
-    private var lifted = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-        icon.contentMode = .scaleAspectFit
-        icon.clipsToBounds = true
-        icon.layer.cornerCurve = .continuous
-        icon.backgroundColor = .secondarySystemBackground
-        contentView.addSubview(icon)
-        name.textAlignment = .center
-        name.adjustsFontSizeToFitWidth = true
-        name.minimumScaleFactor = 0.85
-        name.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(name)
-        contentView.addSubview(badges)
-
-        signing.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        signing.isUserInteractionEnabled = false
-        icon.addSubview(signing)
-        for layer in [ring, sector] {
-            layer.fillColor = nil
-            layer.strokeColor = UIColor.white.cgColor
-            signing.layer.addSublayer(layer)
-        }
-        ring.lineWidth = 1.5
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.layer.cornerCurve = .continuous
+        imageView.backgroundColor = .secondarySystemBackground
+        addSubview(imageView)
+        addSubview(badges)
+        badges.distribution = .fillEqually
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        observation = nil
-        lifted = false
-        setEditingLayout(false)
-        icon.image = nil
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = bounds.width
-        icon.frame = iconFrame(in: bounds)
-        let side = icon.bounds.width
-        icon.layer.cornerRadius = iconCornerRadius(side)
-        name.font = .systemFont(ofSize: width < 68 ? 11 : 13, weight: .regular)
-        name.frame = CGRect(x: 1, y: icon.frame.maxY + 5, width: width - 2, height: 18)
-
+        let side = bounds.width
+        imageView.frame = bounds
+        imageView.layer.cornerRadius = iconCornerRadius(side)
         let badgeSize = min(21, max(15, round(side * 0.33)))
         let count = CGFloat(badges.arrangedSubviews.count)
         badges.spacing = count > 2 ? -round(badgeSize * 0.31) : 1
         let badgeWidth = badgeSize * count + badges.spacing * max(0, count - 1)
-        badges.frame = CGRect(x: icon.frame.maxX + 4 - badgeWidth, y: icon.frame.maxY + 3 - badgeSize,
+        badges.frame = CGRect(x: bounds.maxX + 4 - badgeWidth, y: bounds.maxY + 3 - badgeSize,
                               width: badgeWidth, height: badgeSize)
         for badge in badges.arrangedSubviews {
             badge.layer.cornerRadius = badgeSize / 2
             badge.layer.borderColor = UIColor.systemBackground.resolvedColor(with: traitCollection).cgColor
         }
-
-        signing.frame = icon.bounds
-        let radius = side * 0.32
-        let center = CGPoint(x: side / 2, y: side / 2)
-        let fillRadius = max(0, radius - 3)
-        ring.path = circle(center, radius: radius)
-        sector.lineWidth = fillRadius
-        sector.path = circle(center, radius: fillRadius / 2)
-        // top left corner of the icon
-        let iconRect = icon.convert(icon.bounds, to: contentView)
-        selectionMark.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
-        selectionMark.center = CGPoint(x: iconRect.minX + 6, y: iconRect.minY + 6)
-        contentView.bringSubviewToFront(selectionMark)
     }
 
-    private func circle(_ center: CGPoint, radius: CGFloat) -> CGPath {
-        UIBezierPath(arcCenter: center, radius: radius, startAngle: -.pi / 2,
-                     endAngle: 1.5 * .pi, clockwise: true).cgPath
-    }
-
-    func configure(_ model: LCAppModel, darkIcon: Bool) {
-        icon.image = model.appInfo.iconIsDarkIcon(darkIcon) ?? UIImage(systemName: "app")
-        name.text = model.displayName
-        accessibilityLabel = model.displayName
+    func configure(_ model: LCAppModel, darkIcon: Bool) -> String {
+        imageView.image = model.appInfo.iconIsDarkIcon(darkIcon) ?? UIImage(systemName: "app")
         badges.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        badges.distribution = .fillEqually
         var labels = [String]()
         if model.uiIsShared {
             addBadge("arrowshape.turn.up.left.fill", color: UIColor(named: "BadgeColor") ?? .systemOrange)
@@ -157,94 +112,8 @@ final class LCAppIconCell: UICollectionViewCell {
             addBadge("lock.fill", color: .systemIndigo)
             labels.append("lc.appList.locked".loc)
         }
-        status = labels.joined(separator: ", ")
-        updateSigning(model.isSigningInProgress, model.signProgress)
-        observation = model.$isSigningInProgress.combineLatest(model.$signProgress)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] active, progress in
-                self?.updateSigning(active, progress)
-            }
         setNeedsLayout()
-    }
-
-    // nil while not selecting
-    func setSelection(_ selected: Bool?, animated: Bool = false) {
-        if selectionMark.superview == nil {
-            selectionMark.backgroundColor = .systemBackground
-            selectionMark.layer.cornerRadius = 12
-            selectionMark.isHidden = true
-            contentView.addSubview(selectionMark)
-        }
-        let changed = selection != selected
-        let wasShown = selection != nil
-        selection = selected
-        if selected == true {
-            accessibilityTraits.insert(.selected)
-        } else {
-            accessibilityTraits.remove(.selected)
-        }
-        let animate = animated && changed
-        guard let selected else {
-            guard animate && wasShown else {
-                if changed { selectionMark.isHidden = true }
-                return
-            }
-            UIView.animate(withDuration: 0.2, animations: {
-                self.selectionMark.alpha = 0
-                self.selectionMark.transform = CGAffineTransform(scaleX: 0.2, y: 0.2)
-            }, completion: { _ in
-                // selection mode may have started again while fading out
-                if self.selection == nil { self.selectionMark.isHidden = true }
-            })
-            return
-        }
-        selectionMark.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle")
-        selectionMark.tintColor = selected ? .systemGreen : .secondaryLabel
-        selectionMark.isHidden = false
-        setNeedsLayout()
-        layoutIfNeeded()
-        guard animate else {
-            // a repeated update must not cut off an animation that is still running
-            if changed {
-                selectionMark.layer.removeAllAnimations()
-                selectionMark.alpha = 1
-                selectionMark.transform = .identity
-            }
-            return
-        }
-        // entering the mode is animated by animateSelectionMarkIn
-        guard wasShown else {
-            selectionMark.alpha = 1
-            selectionMark.transform = .identity
-            return
-        }
-        selectionMark.alpha = 1
-        selectionMark.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
-        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.selectionMark.alpha = 1
-            self.selectionMark.transform = .identity
-        }
-    }
-
-    // Core Animation, so it still plays if UIKit animations are off during a SwiftUI update.
-    func animateSelectionMarkIn() {
-        guard selection != nil else { return }
-        let grow = CASpringAnimation(keyPath: "transform.scale")
-        grow.fromValue = 0.2
-        grow.toValue = 1
-        grow.damping = 12
-        grow.duration = grow.settlingDuration
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
-        fade.duration = 0.2
-        selectionMark.layer.add(grow, forKey: "LCSelectionGrow")
-        selectionMark.layer.add(fade, forKey: "LCSelectionFade")
-    }
-
-    func setShowsName(_ shows: Bool) {
-        name.isHidden = !shows
+        return labels.joined(separator: ", ")
     }
 
     private func addBadge(_ symbol: String?, color: UIColor) {
@@ -266,6 +135,92 @@ final class LCAppIconCell: UICollectionViewCell {
         }
         badges.addArrangedSubview(badge)
     }
+}
+
+final class LCAppIconCell: UICollectionViewCell, LCSelectableCell {
+    private let icon = LCAppIconView()
+    private let selectionMark = LCSelectionMark(frame: .zero)
+    private let name = UILabel()
+    private let signing = UIView()
+    private let ring = CAShapeLayer()
+    private let sector = CAShapeLayer()
+    private var observation: AnyCancellable?
+    private var status = ""
+    private var editingLayout = false
+    private var lifted = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        contentView.addSubview(icon)
+        name.textAlignment = .center
+        name.adjustsFontSizeToFitWidth = true
+        name.minimumScaleFactor = 0.85
+        name.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(name)
+        contentView.addSubview(selectionMark)
+
+        signing.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        signing.isUserInteractionEnabled = false
+        icon.imageView.addSubview(signing)
+        for layer in [ring, sector] {
+            layer.fillColor = nil
+            layer.strokeColor = UIColor.white.cgColor
+            signing.layer.addSublayer(layer)
+        }
+        ring.lineWidth = 1.5
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        observation = nil
+        lifted = false
+        setEditingLayout(false)
+        selectionMark.layer.removeAllAnimations()
+        icon.imageView.image = nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width
+        icon.frame = iconFrame(in: bounds)
+        let side = icon.bounds.width
+        name.font = .systemFont(ofSize: width < 68 ? 11 : 13, weight: .regular)
+        name.frame = CGRect(x: 1, y: icon.frame.maxY + 5, width: width - 2, height: 18)
+
+        signing.frame = icon.bounds
+        // bounds and center: a frame is undefined while the circle is being scaled
+        let iconRect = icon.convert(icon.bounds, to: contentView)
+        selectionMark.center = CGPoint(x: iconRect.minX + 6, y: iconRect.minY + 6)
+        contentView.bringSubviewToFront(selectionMark)
+        let radius = side * 0.32
+        let center = CGPoint(x: side / 2, y: side / 2)
+        let fillRadius = max(0, radius - 3)
+        ring.path = circle(center, radius: radius)
+        sector.lineWidth = fillRadius
+        sector.path = circle(center, radius: fillRadius / 2)
+    }
+
+    private func circle(_ center: CGPoint, radius: CGFloat) -> CGPath {
+        UIBezierPath(arcCenter: center, radius: radius, startAngle: -.pi / 2,
+                     endAngle: 1.5 * .pi, clockwise: true).cgPath
+    }
+
+    func configure(_ model: LCAppModel, darkIcon: Bool) {
+        status = icon.configure(model, darkIcon: darkIcon)
+        name.text = model.displayName
+        accessibilityLabel = model.displayName
+        updateSigning(model.isSigningInProgress, model.signProgress)
+        observation = model.$isSigningInProgress.combineLatest(model.$signProgress)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] active, progress in
+                self?.updateSigning(active, progress)
+            }
+        setNeedsLayout()
+    }
 
     private func updateSigning(_ active: Bool, _ progress: Double) {
         signing.isHidden = !active
@@ -284,7 +239,7 @@ final class LCAppIconCell: UICollectionViewCell {
     func setEditingLayout(_ editing: Bool) {
         editingLayout = editing
         let key = "LCEditLayout"
-        guard editing, !lifted else {
+        guard editing, !UIAccessibility.isReduceMotionEnabled, !lifted else {
             contentView.layer.removeAnimation(forKey: key)
             return
         }
@@ -303,7 +258,24 @@ final class LCAppIconCell: UICollectionViewCell {
         setEditingLayout(editingLayout)
     }
 
+    func setShowsName(_ shows: Bool) {
+        name.isHidden = !shows
+    }
+
+    func setSelection(_ selected: Bool?) {
+        selectionMark.set(selected)
+        if selected == true {
+            accessibilityTraits.insert(.selected)
+        } else {
+            accessibilityTraits.remove(.selected)
+        }
+    }
+
+    func animateSelection(from previous: Bool?, to selected: Bool?) {
+        selectionMark.animate(from: previous, to: selected)
+    }
+
     var previewPath: UIBezierPath {
-        UIBezierPath(roundedRect: icon.frame, cornerRadius: icon.layer.cornerRadius)
+        UIBezierPath(roundedRect: icon.frame, cornerRadius: iconCornerRadius(icon.bounds.width))
     }
 }

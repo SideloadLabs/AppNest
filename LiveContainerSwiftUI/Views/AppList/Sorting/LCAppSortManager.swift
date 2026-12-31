@@ -61,7 +61,7 @@ class LCAppSortManager: ObservableObject {
     
     static var shared: LCAppSortManager = LCAppSortManager()
     
-    @AppStorage("LCAppSortType", store: LCUtils.appGroupUserDefault) var appSortType: AppSortType = .defaultOrder {
+    @AppStorage("LCAppSortType", store: LCUtils.appGroupUserDefault) var appSortType: AppSortType = .custom {
         didSet {
             self.sortedApps = self.getSortedApps(DataManager.shared.model.apps, sortType: self.appSortType, customSortOrder: self.customSortOrder)
             if DataManager.shared.model.isHiddenAppUnlocked {

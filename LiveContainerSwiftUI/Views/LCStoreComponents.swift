@@ -35,7 +35,7 @@ struct LCStoreGridTile<Icon: View>: View {
 
 /// Toolbar button toggling the shared Apps list/grid style.
 struct LCInterfaceStyleToggle: View {
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var style: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) var style: LCAppListInterfaceStyle = .grid
     var body: some View {
         Button {
             style = style == .grid ? .list : .grid

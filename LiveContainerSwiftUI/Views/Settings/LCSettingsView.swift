@@ -31,18 +31,26 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
     }
 }
 
-enum LCAppListInterfaceStyle : Int, CaseIterable, Identifiable {
-    var id: Int { rawValue }
-    case list = 0
-    case grid = 1
-    
-    var displayName: String {
-        switch self {
-        case .list: "lc.settings.interface.list".loc
-        case .grid: "lc.settings.interface.grid".loc
-        }
+// upstream's list layout setting; the Sources and Updates screens follow it too
+enum LCAppListInterfaceStyle: String, CaseIterable, Identifiable {
+    case grid
+    case list
+
+    var id: String { rawValue }
+    var displayName: String { "lc.appList.layout.\(rawValue)".loc }
+    var title: String { displayName }
+    var image: UIImage? { UIImage(systemName: self == .grid ? "square.grid.2x2" : "list.bullet") }
+
+    // carries over a choice made under the old key
+    static func migrate() {
+        let defaults = LCUtils.appGroupUserDefault
+        guard defaults.object(forKey: "LCAppListLayout") == nil,
+              let old = defaults.object(forKey: "LCAppListInterfaceStyle") as? Int else { return }
+        defaults.set((old == 1 ? LCAppListInterfaceStyle.grid : .list).rawValue, forKey: "LCAppListLayout")
     }
 }
+
+typealias LCAppListLayout = LCAppListInterfaceStyle
 
 struct LCSettingsView: View {
     @State var errorShow = false
@@ -64,7 +72,7 @@ struct LCSettingsView: View {
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var iconColumns = LCAppGridLayout.defaultColumns
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .grid
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
     
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""

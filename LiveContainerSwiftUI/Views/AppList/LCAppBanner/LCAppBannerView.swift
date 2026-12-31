@@ -199,7 +199,7 @@ final class LCAppBannerRootView: UIView {
         detailStack.accessibilityLabel = accessibilityParts.joined(separator: ", ")
     }
 
-    private static func locationDisplayText(model: LCAppModel) -> String {
+    static func locationDisplayText(model: LCAppModel) -> String {
         if !model.uiSpoofLocationName.isEmpty && model.uiSpoofLocationName != "Unknown Location" {
             return model.uiSpoofLocationName
         } else {
@@ -207,7 +207,7 @@ final class LCAppBannerRootView: UIView {
         }
     }
 
-    private static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
+    static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
         if darkModeIcon, let cachedColor = appInfo.cachedColorDark {
             return cachedColor
         }

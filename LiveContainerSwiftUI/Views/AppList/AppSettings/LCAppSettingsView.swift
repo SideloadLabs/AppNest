@@ -2143,9 +2143,17 @@ struct LCAppSettingsView: View {
 
             Section {
                 HStack {
-                    Text("lc.appSettings.bundleId".loc)
+                    Text("lc.jitlessDiag.bundleId".loc)
                     Spacer()
-                    Text(appInfo.relativeBundlePath)
+                    Text(model.bundleIdentifier)
+                        .foregroundColor(.gray)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Text("lc.appSettings.version".loc)
+                    Spacer()
+                    Text(model.version)
                         .foregroundColor(.gray)
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
@@ -2156,6 +2164,17 @@ struct LCAppSettingsView: View {
                     TextField("lc.appSettings.remarkPlaceholder".loc, text: $model.uiRemark)
                         .foregroundColor(.gray)
                         .multilineTextAlignment(.trailing)
+                }
+            }
+            
+            Section {
+                HStack {
+                    Text("lc.appSettings.bundleId".loc)
+                    Spacer()
+                    Text(appInfo.relativeBundlePath)
+                        .foregroundColor(.gray)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
                 }
                 if !model.uiIsShared {
                     Menu {

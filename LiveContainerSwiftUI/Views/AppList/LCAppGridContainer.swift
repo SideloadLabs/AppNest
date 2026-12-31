@@ -11,11 +11,14 @@ struct LCAppGridContainer: UIViewRepresentable {
     var darkIcon: Bool
     var showLabels: Bool
     var columns: Int
+    var layout: LCAppListLayout
     var canEditLayout: Bool
     var selection: Set<LCAppModel>?
     var toggle: (LCAppModel) -> Void
     @Binding var isEditing: Bool
     var launch: (LCAppModel) -> Void
+    var openSettings: (LCAppModel) -> Void
+    var updateAction: (LCAppModel) -> (() -> Void)?
     var menu: (LCAppModel) -> UIMenu
     var unlock: () -> Void
     var openLink: (String) async -> Void
@@ -33,6 +36,8 @@ struct LCAppGridContainer: UIViewRepresentable {
 
         var canEditLayout: Bool { view.canEditLayout }
         func launch(_ app: LCAppModel) { view.launch(app) }
+        func openSettings(_ app: LCAppModel) { view.openSettings(app) }
+        func updateAction(for app: LCAppModel) -> (() -> Void)? { view.updateAction(app) }
         func menu(for app: LCAppModel) -> UIMenu { view.menu(app) }
         func unlockHiddenApps() { view.unlock() }
         func toggleSelection(_ app: LCAppModel) { view.toggle(app) }
@@ -57,7 +62,8 @@ struct LCAppGridContainer: UIViewRepresentable {
         context.coordinator.view = self
         let grid = context.coordinator.grid
         grid.display(apps, hidden: hidden, skeletonCount: lockedCount, footer: footer,
-                     darkIcon: darkIcon, showLabels: showLabels, columns: columns, selection: selection, animateChanges: true)
+                     darkIcon: darkIcon, showLabels: showLabels, columns: columns, layout: layout,
+                     selection: selection, animateChanges: true)
         grid.setEditingLayout(isEditing && canEditLayout)
     }
 }

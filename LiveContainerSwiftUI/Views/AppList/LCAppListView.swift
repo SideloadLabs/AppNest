@@ -42,49 +42,6 @@ struct DuplicateFolderChoice : Hashable {
     var source: LCAppModel?
 }
 
-/// Dedicated view that observes LCAppModel so @Published isSigningInProgress
-/// and signProgress changes cause re-renders even when called from a non-observed context.
-struct AppSigningProgressBar: View {
-    @ObservedObject var model: LCAppModel
-
-    var body: some View {
-        // Wrap in a zero-height container when not signing so the VStack
-        // collapse animation pushes the banner back up cleanly.
-        VStack(spacing: 0) {
-            if model.isSigningInProgress {
-                VStack(spacing: 6) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.secondary.opacity(0.2))
-                                .frame(height: 6)
-                            Capsule()
-                                .fill(Color.accentColor)
-                                .frame(width: max(0, geo.size.width * CGFloat(model.signProgress)), height: 6)
-                                .animation(.linear(duration: 0.15), value: model.signProgress)
-                        }
-                    }
-                    .frame(height: 6)
-                    Text(model.signProgress < 0.05 ? "Preparing…"
-                         : model.signProgress >= 0.99 ? "Finishing…"
-                         : "Installing \(Int(model.signProgress * 100))%")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity)
-                .background(Color(UIColor.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal, 12)
-                .padding(.bottom, 4)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.isSigningInProgress)
-    }
-}
-
 // Split into two views, each always present as its own ToolbarItem (see call site), rather than one
 // view whose *number* of children varies (1 in multiselect, 1 or 2 otherwise depending on
 private struct AppListSearchToolbarButton: View {
@@ -197,14 +154,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @State private var helpPresent = false
     
-    @State private var customSortViewPresent = false
-    
     @EnvironmentObject private var sharedModel : SharedModel
     @EnvironmentObject private var sharedAppSortManager : LCAppSortManager
     
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
-    @AppStorage("LCAppListInterfaceStyle", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .list
+    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .grid
     @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
     @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var iconColumns = LCAppGridLayout.defaultColumns
     @State private var isEditingGrid = false
@@ -388,33 +343,49 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         let base = actions(for: app).makeContextMenu()
         guard canEditGrid else { return base }
         let edit = UIAction(title: "lc.appList.editLayout".loc, image: UIImage(systemName: "square.grid.2x2")) { _ in
-            isEditingGrid = true
+            startEditingLayout()
         }
         return UIMenu(children: base.children + [UIMenu(options: .displayInline, children: [edit])])
     }
 
+    // Rearranging edits the custom order, so the list switches to it.
+    private func startEditingLayout() {
+        if appListInterfaceStyle == .list {
+            sharedAppSortManager.appSortType = .custom
+        }
+        isEditingGrid = true
+    }
+
     private var gridBody: some View {
         // With nothing saved yet, the current sort order becomes the starting arrangement.
-        let apps = gridOrder(hidden: false).restore(filteredApps, id: \.gridIdentifier)
-        let hiddenApps = gridOrder(hidden: true).restore(filteredHiddenApps, id: \.gridIdentifier)
+        // The grid is always arranged by hand; the list is too when its sort is "custom".
+        let manual = appListInterfaceStyle == .grid || sharedAppSortManager.appSortType == .custom
+        let apps = manual ? gridOrder(hidden: false).restore(filteredApps, id: \.gridIdentifier) : filteredApps
+        let hiddenApps = manual ? gridOrder(hidden: true).restore(filteredHiddenApps, id: \.gridIdentifier) : filteredHiddenApps
         let unlocked = sharedModel.isHiddenAppUnlocked
         let count = unlocked ? apps.count + hiddenApps.count : apps.count
         let footer = count > 0 || searchContext.debouncedQuery != ""
             ? "lc.appList.appCounter %lld".localizeWithFormat(count)
             : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc)
+        let footerText = sharedModel.multiLCStatus == 2 ? footer + "\n\n" + "lc.appList.manageInPrimaryTip".loc : footer
         return LCAppGridContainer(
             apps: apps,
             hidden: sharedModel.hiddenApps.isEmpty ? nil : (unlocked ? hiddenApps : []),
             lockedCount: unlocked ? 0 : sharedModel.hiddenApps.count,
-            footer: footer,
+            footer: footerText,
             darkIcon: darkModeIcon,
             showLabels: appGridShowLabels,
             columns: iconColumns,
+            layout: appListInterfaceStyle,
             canEditLayout: canEditGrid,
             selection: isMultiSelectMode ? selectedAppsForDeletion : nil,
             toggle: { toggleSelection($0) },
             isEditing: $isEditingGrid,
             launch: { launchFromGrid($0) },
+            openSettings: { app in
+                if !app.isAppRunning && !app.isSigningInProgress { actions(for: app).openSettings() }
+            },
+            updateAction: { updateAction(for: $0) },
             menu: { gridMenu(for: $0) },
             unlock: { Task { await authenticateUser() } },
             openLink: { await openDroppedLink($0) },
@@ -484,75 +455,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     var body: some View {
         ZStack(alignment: .bottom) {
         NavigationView {
-            Group {
-            if appListInterfaceStyle == .grid {
-                gridBody
-            } else {
-            ScrollView {
-                NavigationLink(
-                    destination: navigateTo,
-                    isActive: Binding(
-                        get: { isNavigationActive && !isMultiSelectMode },
-                        set: { newValue in
-                            if !newValue && isNavigationActive {
-                                // User tapped back — run the full close sequence
-                                // so the navigation state resets cleanly
-                                closeNavigationView()
-                            } else {
-                                isNavigationActive = newValue
-                            }
-                        }
-                    ),
-                    label: { EmptyView() }
-                )
-                .hidden()
-                .disabled(isMultiSelectMode)
-                
-                appList(apps: filteredApps, hidden: false, gridID: "apps")
-                    .padding()
-                    .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
-
-                VStack {
-                    if sharedModel.hiddenApps.count > 0 {
-                        VStack(spacing: 8) {
-                            HStack {
-                                Text("lc.appList.hiddenApps".loc)
-                                    .font(.system(.title2).bold())
-                                Spacer()
-                            }
-                            appList(apps: filteredHiddenApps, hidden: !sharedModel.isHiddenAppUnlocked, gridID: "hiddenApps")
-                            .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
-                            .onTapGesture {
-                                // Previously this was suppressed any time isMultiSelectMode was true, which meant if hidden apps weren't
-                                // unlocked yet when you entered multiselect, there was no way to reveal them at all — you'd have
-                                if !sharedModel.isHiddenAppUnlocked || !isMultiSelectMode {
-                                    Task { await authenticateUser() }
-                                }
-                            }
-                        }
-                        .padding()
-                        .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
-                    }
-
-                    let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
-                    Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
-                        .padding(.horizontal)
-                        .foregroundStyle(.gray)
-                        .animation(searchContext.isTyping ? nil : .easeInOut, value: appCount)
-                        .onTapGesture(count: 3) {
-                            Task { await authenticateUser() }
-                        }
-                }.animation(searchContext.isTyping ? nil : .easeInOut, value: sharedModel.hiddenApps.count)
-
-                if sharedModel.multiLCStatus == 2 {
-                    Text("lc.appList.manageInPrimaryTip".loc).foregroundStyle(.gray).padding()
-                }
-
-            }
-            }
-            }
+            gridBody
             .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
-            .coordinateSpace(name: "scroll")
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Reserve space so app banners aren't hidden behind the download tray
                 if sharedModel.multiLCStatus != 2 && !isMultiSelectMode {
@@ -674,12 +578,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Button("lc.appList.openLink".loc, systemImage: "link") {
                             Task { await onOpenWebViewTapped() }
                         }
-                        if appListInterfaceStyle == .grid {
-                            Button("lc.appList.editLayout".loc, systemImage: "square.grid.2x2") {
-                                isEditingGrid.toggle()
-                            }
-                            .disabled(!canEditGrid)
-                        } else {
+                        if appListInterfaceStyle == .list {
                             Menu {
                                 Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
                                     ForEach(AppSortType.allCases, id: \.self) { sortType in
@@ -687,22 +586,24 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                             .tag(sortType)
                                     }
                                 }
-                                .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                                    if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
-                                        customSortViewPresent = true
-                                    }
-                                }
-                                if sharedAppSortManager.appSortType == .custom && appListInterfaceStyle != .grid {
-                                    Divider()
-                                    Button {
-                                        customSortViewPresent = true
-                                    } label: {
-                                        Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
-                                    }
-                                }
                             } label: {
                                 Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
                             }
+                        }
+                        Menu {
+                            Picker("lc.appList.layout".loc, selection: $appListInterfaceStyle) {
+                                ForEach(LCAppListInterfaceStyle.allCases) { style in
+                                    Label(style.displayName, systemImage: style == .grid ? "square.grid.2x2" : "list.bullet")
+                                        .tag(style)
+                                }
+                            }
+                            Button("lc.appList.editLayout".loc, systemImage: "pencil") {
+                                startEditingLayout()
+                            }
+                            .disabled(!canEditGrid)
+                        } label: {
+                            Label("lc.appList.layout".loc,
+                                  systemImage: appListInterfaceStyle == .grid ? "square.grid.2x2" : "list.bullet")
                         }
                         Button {
                             withAnimation { isMultiSelectMode = true }
@@ -887,9 +788,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         .sheet(isPresented: $helpPresent) {
             LCHelpView(isPresent: $helpPresent)
-        }
-        .sheet(isPresented: $customSortViewPresent) {
-            LCCustomSortView()
         }
         .onAppear() {
             if !isViewAppeared {
@@ -1967,133 +1865,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     func copyError() {
         UIPasteboard.general.string = errorInfo
-    }
-
-    private func formatBytes(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB, .useGB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
-    }
-    
-    func handleURL(url : URL) {
-        if url.isFileURL {
-            Task { await installFromUrl(urlStr: url.absoluteString) }
-            return
-        }
-        
-        if url.scheme == "sidestore" && UserDefaults.sideStoreExist() {
-            UserDefaults.standard.setValue(url.absoluteString, forKey: "launchAppUrlScheme")
-            LCUtils.openSideStore(delegate: self)
-            return
-        }
-        
-        if url.host == "open-web-page" || url.host == "open-url" {
-            if let urlComponent = URLComponents(url: url, resolvingAgainstBaseURL: false), let queryItem = urlComponent.queryItems?.first {
-                if queryItem.value?.isEmpty ?? true {
-                    return
-                }
-                
-                if let decodedData = Data(base64Encoded: queryItem.value ?? ""),
-                   let decodedUrl = String(data: decodedData, encoding: .utf8) {
-                    Task { await openWebView(urlString: decodedUrl) }
-                }
-            }
-        } else if url.host == "livecontainer-launch" {
-            if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                var bundleId : String? = nil
-                var containerName : String? = nil
-                var openURL : String? = nil
-                var forceJIT: Bool? = nil
-                for queryItem in components.queryItems ?? [] {
-                    if queryItem.name == "bundle-name", let bundleId1 = queryItem.value {
-                        bundleId = bundleId1
-                    } else if queryItem.name == "container-folder-name", let containerName1 = queryItem.value {
-                        containerName = containerName1
-                    } else if queryItem.name == "open-url", let encodedOpenURL = queryItem.value,
-                              let decodedData = Data(base64Encoded: encodedOpenURL) {
-                        openURL = String(data: decodedData, encoding: .utf8)
-                    } else if queryItem.name == "jit", let forceJIT1 = queryItem.value {
-                        if forceJIT1 == "true" {
-                            forceJIT = true
-                        } else if forceJIT1 == "false" {
-                            forceJIT = false
-                        }
-                    }
-                }
-                if let bundleId, bundleId != "ui"{
-                    Task { await launchAppWithBundleId(bundleId: bundleId, container: containerName, openURL: openURL, forceJIT: forceJIT) }
-                }
-            }
-        } else if url.host == "install" {
-            if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                var installUrl : String? = nil
-                for queryItem in components.queryItems ?? [] {
-                    if queryItem.name == "url", let installUrl1 = queryItem.value {
-                        installUrl = installUrl1
-                    }
-                }
-                if let installUrl {
-                    Task { await installFromUrl(urlStr: installUrl) }
-                }
-            }
-        }
-    }
-    
-    @ViewBuilder
-    func appList(apps: [LCAppModel], hidden: Bool, gridID: String) -> some View {
-        // One column on iPhone; adaptive multi-column grid at regular width (iPad).
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 8, alignment: .top)], spacing: 8) {
-            ForEach(apps, id: \.self) { app in
-                if hidden {
-                    LCAppSkeletonBanner()
-                } else {
-                    appRow(app: app, isHidden: gridID == "hiddenApps")
-                }
-            }
-            .transition(.scale)
-        }
-    }
-    
-    @ViewBuilder
-    func appRow(app: LCAppModel, isHidden: Bool) -> some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .leading) {
-            LCAppBanner(appModel: app, delegate: self, appDataFolders: $sharedModel.appDataFolderNames, tweakFolders: $sharedModel.tweakFolderNames, updateAction: updateAction(for: app))
-                .padding(.leading, isMultiSelectMode ? 36 : 0)
-                .animation(.easeInOut(duration: 0.2), value: isMultiSelectMode)
-                .allowsHitTesting(!isMultiSelectMode && !isDeleting)
-
-            if isMultiSelectMode {
-                let isSelected = selectedAppsForDeletion.contains(app)
-                // Selection is action-agnostic now — the same checkbox is used
-                // whether you'll end up tapping Delete or Lock/Hide afterward.
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundColor(isSelected ? .green : .secondary)
-                    .font(.title2)
-                    .padding(.leading, 6)
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
-            }
-        }
-            .frame(height: 88)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard isMultiSelectMode, !isDeleting else { return }
-                // Selection is free and action-agnostic: tap any app to
-                // select/deselect it, then choose Delete or Lock/Hide afterward.
-                withAnimation(.easeInOut(duration: 0.1)) {
-                    if selectedAppsForDeletion.contains(app) {
-                        selectedAppsForDeletion.remove(app)
-                    } else {
-                        selectedAppsForDeletion.insert(app)
-                    }
-                }
-            }
-
-            // ── Per-app signing/update progress bar ──
-            // Uses a dedicated ObservedObject view so @Published changes trigger re-render.
-            AppSigningProgressBar(model: app)
-        } // end outer VStack
     }
 
     /// Installs URLs from sharedModel.pendingInstallURLs one at a time.
