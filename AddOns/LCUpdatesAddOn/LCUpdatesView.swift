@@ -134,7 +134,7 @@ struct LCUpdatesView: View {
                             }
                             .padding().padding(.bottom, 80)
                         } else {
-                        LazyVGrid(columns: lcTwoColumnGrid, spacing: 8) {
+                        LazyVStack(spacing: 6) {
                             ForEach(updateEntries) { entry in
                                 let bundleId         = entry.app.appInfo.bundleIdentifier() ?? ""
                                 let isQueued         = queuedBundleIds.contains(bundleId)
@@ -161,7 +161,8 @@ struct LCUpdatesView: View {
                             }
                         }
                         .id(ignoreRefreshTick)
-                        .padding()
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
                         // Extra bottom padding so the tray doesn't cover the last banner
                         .padding(.bottom, 80)
                         }
@@ -591,7 +592,6 @@ private struct UpdateBannerView: View {
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon",  store: LCUtils.appGroupUserDefault) var darkModeIcon  = false
-    @Environment(\.colorScheme) var colorScheme
 
     @State private var icon: UIImage
     @State private var mainColor: Color
@@ -616,92 +616,58 @@ private struct UpdateBannerView: View {
             LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
         ) ?? UIImage()
         _icon      = State(initialValue: img)
-        _mainColor = State(initialValue: UpdateBannerView.extractColor(from: img))
+        _mainColor = State(initialValue: UpdateBannerView.mainHue(app: app, icon: img,
+                                                                 dark: LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")))
     }
 
     private var tintColor: Color  { dynamicColors ? mainColor      : Color("FontColor") }
-    private var textColor: Color  { tintColor.readableTextColor() }
-    private var bgColor: Color    { dynamicColors ? mainColor.opacity(0.5) : Color("AppBannerBG") }
 
     var body: some View {
-        HStack {
-            // Left: icon + text info
-            HStack(spacing: 12) {
-                Image(uiImage: icon)
-                    .resizable()
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerSize: CGSize(width: 16, height: 16)))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(app.appInfo.displayName())
-                        .font(.system(size: 16)).bold()
-                        .foregroundColor(textColor)
-
-                    Text("\(app.appInfo.version() ?? "?") → \(newVersion.version)  ·  \(app.appInfo.bundleIdentifier() ?? "")")
-                        .font(.system(size: 12))
-                        .foregroundColor(.gray)
-                        .lineLimit(1)
-
-                    if let container = app.uiSelectedContainer {
-                        Text(container.name)
-                            .font(.system(size: 12))
-                            .foregroundColor(.blue)
-                    }
-                    if let notes = newVersion.localizedDescription, !notes.isEmpty {
-                        Text(notes)
-                            .font(.system(size: 11))
-                            .foregroundColor(textColor.opacity(0.8))
-                            .lineLimit(2)
-                    }
-                }
+        LCStoreRow(tint: dynamicColors ? mainColor : nil) {
+            Image(uiImage: icon)
+                .resizable()
+        } details: {
+            Text(app.appInfo.displayName())
+                .font(.headline)
+            Text("\(app.appInfo.version() ?? "?") → \(newVersion.version) - \(app.appInfo.bundleIdentifier() ?? "")")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let notes = newVersion.localizedDescription, !notes.isEmpty {
+                Text(notes)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
-            .allowsHitTesting(false)
-
-            Spacer()
-
-            // Right: selection circle (multiselect), queued indicator, or Update button
+            if let container = app.uiSelectedContainer {
+                Text(container.name)
+                    .font(.caption2)
+                    .foregroundColor(.blue)
+            }
+        } trailing: {
+            // selection circle (multiselect), queued indicator, or Update button
             if isMultiSelectMode {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 24))
                     .foregroundColor(isSelected ? tintColor : .secondary)
-                    .transition(.opacity)
+                    .transition(.scale.combined(with: .opacity))
             } else if isQueued {
-                // Show a small checkmark to indicate it's been queued/downloading
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 26))
                     .foregroundColor(tintColor)
                     .transition(.scale.combined(with: .opacity))
             } else {
-                Button(action: onUpdate) {
-                    Text("lc.updates.update".loc)
-                        .bold()
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                        .frame(height: 32)
-                        .padding(.horizontal, 16)
-                        .minimumScaleFactor(0.1)
-                }
-                .buttonStyle(.plain)
-                .background(Capsule().fill(tintColor))
-                .clipShape(Capsule())
-                .transition(.opacity)
+                LCStoreCapsuleButton(title: "lc.updates.update".loc, accent: tintColor, action: onUpdate)
+                    .transition(.opacity)
             }
         }
-        .padding()
-        .frame(minHeight: 88)
         .animation(.easeInOut(duration: 0.2), value: isQueued)
         .animation(.easeInOut(duration: 0.2), value: isMultiSelectMode)
-        .background {
-            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                .fill(bgColor)
-        }
         .overlay {
             if isMultiSelectMode && isSelected {
-                RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
+                RoundedRectangle(cornerSize: CGSize(width: 16, height: 16))
                     .stroke(tintColor, lineWidth: 2)
             }
         }
-        .contentShape(RoundedRectangle(cornerSize: CGSize(width: 22, height: 22)))
+        .contentShape(RoundedRectangle(cornerSize: CGSize(width: 16, height: 16)))
         .onTapGesture {
             if isMultiSelectMode {
                 onToggleSelect()
@@ -710,7 +676,7 @@ private struct UpdateBannerView: View {
         .onChange(of: darkModeIcon) { newVal in
             let img = app.appInfo.iconIsDarkIcon(newVal) ?? UIImage()
             icon      = img
-            mainColor = UpdateBannerView.extractColor(from: img)
+            mainColor = UpdateBannerView.mainHue(app: app, icon: img, dark: newVal)
         }
         .contextMenu {
             if !isMultiSelectMode {
@@ -723,24 +689,8 @@ private struct UpdateBannerView: View {
         }
     }
 
-    static func extractColor(from image: UIImage) -> Color {
-        guard let cgImage = image.cgImage else { return .accentColor }
-        var pixelData = [UInt8](repeating: 0, count: 4)
-        guard let ctx = CGContext(
-            data: &pixelData, width: 1, height: 1,
-            bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return .accentColor }
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let r = CGFloat(pixelData[0]) / 255
-        let g = CGFloat(pixelData[1]) / 255
-        let b = CGFloat(pixelData[2]) / 255
-        var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 0
-        UIColor(red: r, green: g, blue: b, alpha: 1)
-            .getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
-        if bri < 0.1 && sat < 0.1 { return .accentColor }
-        if bri < 0.3 { bri = 0.3 }
-        return Color(hue: hue, saturation: sat, brightness: bri)
+    static func mainHue(app: LCAppModel, icon: UIImage, dark: Bool) -> Color {
+        if let custom = app.uiCustomColor { return Color(UIColor(custom)) }
+        return Color(LCAppRowStyle.extractMainHueColor(appInfo: app.appInfo, icon: icon, darkModeIcon: dark))
     }
 }

@@ -45,7 +45,53 @@ struct LCInterfaceStyleToggle: View {
     }
 }
 
-/// At most two cards per row on iPad (they stretch to fill), one on iPhone.
+/// A card row matching the Apps tab list (LCAppListCell).
+struct LCStoreRow<Icon: View, Details: View, Trailing: View>: View {
+    // the card's tint, or nil for the plain card used when dynamic colours are off
+    let tint: Color?
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let details: () -> Details
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            icon()
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 56 * 0.2667, style: .continuous))
+            VStack(alignment: .leading, spacing: 1, content: details)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .padding(10)
+        .background(tint?.opacity(0.16) ?? Color(UIColor.secondarySystemBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// The tinted capsule used by the Run button of the Apps tab list.
+struct LCStoreCapsuleButton: View {
+    let title: String
+    let accent: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline)
+                .lineLimit(1)
+                .foregroundColor(accent)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 7)
+                .background(accent.opacity(0.15), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+}
+
+/// At most two cards per row on iPad (they stretch to fill), one on iPhone. Used by the sources list.
 let lcTwoColumnGrid: [GridItem] = Array(
     repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
     count: UIDevice.current.userInterfaceIdiom == .pad ? 2 : 1)

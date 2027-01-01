@@ -477,7 +477,7 @@ private struct LCSourceDetailView: View {
                         }
                         .padding()
                     } else {
-                    LazyVGrid(columns: lcTwoColumnGrid, spacing: 12) {
+                    LazyVStack(spacing: 6) {
                         ForEach(filteredApps) { resolved in
                             VStack(alignment: .leading, spacing: 4) {
                                 LCSourceAppBanner(
@@ -716,8 +716,7 @@ private struct LCSourceAppBanner: View {
     var installedAppAction: String = "install"
     var runAction: ((LCAppModel) -> Void)? = nil
     
-    @AppStorage("dynamicColors") private var dynamicColors = true
-    @Environment(\.colorScheme) var colorScheme
+    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
     
     private var updateIsAvailable: Bool {
         guard let installedApp, let latest = app.latestVersion else { return false }
@@ -744,16 +743,6 @@ private struct LCSourceAppBanner: View {
         return app.tintColor ?? source.tintColor ?? Color("FontColor")
     }
     
-    private var textColor: Color {
-        _ = colorScheme == .dark // trigger refresh
-        let color = dynamicColors ? primaryColor : Color("FontColor")
-        return color.readableTextColor()
-    }
-    
-    private var backgroundColor: Color {
-        dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG")
-    }
-    
     private var metadataText: String {
         guard let latest = app.latestVersion else {
             return app.bundleIdentifier
@@ -775,67 +764,37 @@ private struct LCSourceAppBanner: View {
     }
     
     var body: some View {
-        HStack {
-            HStack(alignment: .center, spacing: 12) {
-                SourceIconView(url: app.iconURL)
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(app.name)
-                            .font(.system(size: 16)).bold()
-                        if app.isBeta {
-                            Text("lc.sources.badge.beta".loc.uppercased())
-                                .font(.system(size: 9, weight: .heavy))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.orange))
-                        }
-                    }
-                    Text(metadataText)
-                        .font(.system(size: 12))
-                        .foregroundColor(textColor)
-                        .lineLimit(1)
-                    if !subtitleText.isEmpty {
-                        Text(subtitleText)
-                            .font(.system(size: 11))
-                            .foregroundColor(textColor)
-                            .lineLimit(1)
-                    }
+        LCStoreRow(tint: dynamicColors ? primaryColor : nil) {
+            SourceIconView(url: app.iconURL)
+        } details: {
+            HStack(spacing: 6) {
+                Text(app.name)
+                    .font(.headline)
+                if app.isBeta {
+                    Text("lc.sources.badge.beta".loc.uppercased())
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.orange))
                 }
             }
-            .allowsHitTesting(false)
-            Spacer()
-            Button {
+            Text(metadataText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if !subtitleText.isEmpty {
+                Text(subtitleText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        } trailing: {
+            LCStoreCapsuleButton(title: buttonTitleKey, accent: primaryColor) {
                 if installedAppAction == "run", let installedApp {
                     runAction?(installedApp)
                 } else {
                     installAction(app)
                 }
-            } label: {
-                Text(buttonTitleKey)
-                    .bold()
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                    .frame(height: 32)
-                    .minimumScaleFactor(0.1)
             }
-            .buttonStyle(BasicButtonStyle())
-            .padding()
-            .frame(idealWidth: 70)
-            .frame(height: 32)
-            .fixedSize()
-            .background(
-                Capsule().fill(dynamicColors ? primaryColor : Color("FontColor"))
-            )
-            .clipShape(Capsule())
-        }
-        .padding()
-        .frame(height: 88)
-        .background {
-            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                .fill(backgroundColor)
         }
     }
 }

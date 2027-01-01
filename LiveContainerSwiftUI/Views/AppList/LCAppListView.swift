@@ -445,7 +445,12 @@ final class LCAppListViewController: UIViewController, LCAppGridHost, LCAppModel
     // MARK: - Navigation bar
 
     private func updateToolbar() {
-        sortButton.isHidden = input.layout != .list || isEditing || isMultiSelectMode
+        let hideSort = input.layout != .list || isEditing || isMultiSelectMode
+        if sortButton.isHidden != hideSort {
+            UIView.transition(with: sortButton, duration: 0.25, options: .transitionCrossDissolve) {
+                self.sortButton.isHidden = hideSort
+            }
+        }
         let sortTitle = input.listSort?.title ?? "lc.appList.sort.custom".loc
         // rebuilding the items closes open menus, so only do it when something they show changed
         let signature = "\(isEditing)|\(isMultiSelectMode ? String(selectedAppsForDeletion.isEmpty) : "-")|\(installing)|\(isDeleting)|\(isDeleteArmed)|\(isLockArmed)|\(deleteAppData)|\(input.layout.rawValue)|\(sortTitle)|\(canEditLayout)|\(input.darkIcon)"
@@ -457,12 +462,13 @@ final class LCAppListViewController: UIViewController, LCAppGridHost, LCAppModel
         sortButton.menu = makeSortMenu()
 
         if isEditing {
-            navigationItem.leftBarButtonItems = nil
-            navigationItem.rightBarButtonItems = [UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+            navigationItem.setLeftBarButtonItems(nil, animated: true)
+            let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
                 self?.setEditing(false, animated: true)
-            })]
+            })
+            navigationItem.setRightBarButtonItems([done], animated: true)
         } else if isMultiSelectMode {
-            navigationItem.leftBarButtonItems = [makeIgnoreUpdatesItem(enabled: !selectedAppsForDeletion.isEmpty && !isDeleting)]
+            navigationItem.setLeftBarButtonItems([makeIgnoreUpdatesItem(enabled: !selectedAppsForDeletion.isEmpty && !isDeleting)], animated: true)
             let cancel = makeItem("xmark.circle.fill", "lc.common.cancel".loc, tint: .systemRed) { $0.cancelSelecting() }
             cancel.isEnabled = !isDeleting
             let lock = makeItem("lock.shield.fill", "Lock / Hide Apps",
@@ -475,7 +481,7 @@ final class LCAppListViewController: UIViewController, LCAppGridHost, LCAppModel
                                 "lc.common.delete".loc,
                                 tint: deleteAppData ? .systemRed : .label) { $0.deleteAppData.toggle() }
             data.isEnabled = !isDeleting && isDeleteArmed
-            navigationItem.rightBarButtonItems = [cancel, lock, trash, data]
+            navigationItem.setRightBarButtonItems([cancel, lock, trash, data], animated: true)
         } else {
             var left = [UIBarButtonItem]()
             if installing {
@@ -487,13 +493,13 @@ final class LCAppListViewController: UIViewController, LCAppGridHost, LCAppModel
             } else {
                 left.append(makeItem("questionmark", "lc.helpView.title".loc) { $0.showHelp() })
             }
-            navigationItem.leftBarButtonItems = left
+            navigationItem.setLeftBarButtonItems(left, animated: true)
             let select = makeItem("checkmark.circle", "Select", tint: .systemGreen) {
                 $0.isMultiSelectMode = true
                 $0.sharedModel.isMultiSelectMode = true
             }
             let link = makeItem("link", "lc.appList.openLink".loc) { c in Task { await c.askAndOpenLink() } }
-            navigationItem.rightBarButtonItems = [select, makeLayoutItem(), link]
+            navigationItem.setRightBarButtonItems([select, makeLayoutItem(), link], animated: true)
         }
     }
 

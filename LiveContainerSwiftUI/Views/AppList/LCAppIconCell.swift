@@ -237,8 +237,27 @@ final class LCAppIconCell: UICollectionViewCell, LCSelectableCell {
     }
 
     func setEditingLayout(_ editing: Bool) {
+        let changed = editingLayout != editing
         editingLayout = editing
         let key = "LCEditLayout"
+        if changed && window != nil && !UIAccessibility.isReduceMotionEnabled {
+            if editing {
+                // a small pop before the wobble
+                let pop = CASpringAnimation(keyPath: "transform.scale")
+                pop.fromValue = 0.86
+                pop.toValue = 1
+                pop.damping = 12
+                pop.duration = pop.settlingDuration
+                contentView.layer.add(pop, forKey: "LCEditPop")
+            } else {
+                // settle back upright instead of snapping
+                let settle = CABasicAnimation(keyPath: "transform.rotation.z")
+                settle.fromValue = contentView.layer.presentation()?.value(forKeyPath: "transform.rotation.z")
+                settle.toValue = 0
+                settle.duration = 0.2
+                contentView.layer.add(settle, forKey: "LCEditSettle")
+            }
+        }
         guard editing, !UIAccessibility.isReduceMotionEnabled, !lifted else {
             contentView.layer.removeAnimation(forKey: key)
             return

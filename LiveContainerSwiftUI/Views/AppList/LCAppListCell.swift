@@ -44,7 +44,7 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
         version.font = .preferredFont(forTextStyle: .subheadline)
         version.textColor = .secondaryLabel
         container.font = .preferredFont(forTextStyle: .caption2)
-        container.textColor = .secondaryLabel
+        container.textColor = .systemBlue
         remark.font = .preferredFont(forTextStyle: .caption2)
         remark.textColor = .secondaryLabel
         
@@ -195,11 +195,21 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
     }
 
     func setEditingLayout(_ editing: Bool) {
+        let changed = self.editing != editing
         self.editing = editing
         doubleTap.isEnabled = !editing && !selecting
         accessibilityLabel = editing ? name.text : nil
-        updateButtons()
-        accessories = editing ? [.reorder(displayed: .always)] : []
+        let apply = {
+            self.updateButtons()
+            self.accessories = editing ? [.reorder(displayed: .always)] : []
+            self.layoutIfNeeded()
+        }
+        if changed && window != nil && !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(with: self, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction],
+                              animations: apply)
+        } else {
+            apply()
+        }
     }
 
     func setSelection(_ selected: Bool?) {
@@ -217,5 +227,21 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
 
     func animateSelection(from previous: Bool?, to selected: Bool?) {
         selectionMark.animate(from: previous, to: selected)
+        // slide the row aside for the circle, or back
+        guard (previous == nil) != (selected == nil), !UIAccessibility.isReduceMotionEnabled else { return }
+        let entering = selected != nil
+        rowLeading.constant = entering ? 10 : 40
+        contentView.layoutIfNeeded()
+        rowLeading.constant = entering ? 40 : 10
+        if !entering {
+            launch.alpha = 0
+            updateButton.alpha = 0
+        }
+        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction]) {
+            self.launch.alpha = 1
+            self.updateButton.alpha = 1
+            self.contentView.layoutIfNeeded()
+        }
     }
 }
