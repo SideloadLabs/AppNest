@@ -641,7 +641,7 @@ extension LCAppListViewController {
                 withAnimation { DataManager.shared.model.selectedTab = .apps }
             }
             self.installing = true
-            self.installProgressPercentage = 0.0
+            self.progressView.progress = 0
             try await installIpaFile(destinationURL, wasUpdate: wasUpdate)
             try? fileManager.removeItem(at: destinationURL)
         } catch {
@@ -848,7 +848,7 @@ extension LCAppListViewController {
                         }
                     } else {
                         if let url = URL(string: "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(appName)&pid=\(pid)&forcePID=true\(encoded)") {
-                            UIApplication.shared.open(url)
+                            await UIApplication.shared.open(url)
                         }
                     }
                     return
@@ -870,7 +870,7 @@ extension LCAppListViewController {
                             urlString += "&script=\(encodedData)"
                         }
                         if let url = URL(string: urlString) {
-                            UIApplication.shared.open(url)
+                            await UIApplication.shared.open(url)
                         }
                     }
                     return
@@ -892,7 +892,7 @@ extension LCAppListViewController {
                         return
                         }
                     } else if let url = URL(string: "stikjit://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)&pid=\(pid)\(encodedStikDirect)") {
-                    UIApplication.shared.open(url)
+                    await UIApplication.shared.open(url)
                 }
             }
         }

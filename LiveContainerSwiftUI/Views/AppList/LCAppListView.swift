@@ -178,6 +178,7 @@ final class LCAppListViewController: UIViewController, LCAppGridHost, LCAppModel
     var installing = false { didSet { setNeedsRefresh() } }
     var installObserver: NSKeyValueObservation?
     var isDrainingInstallQueue = false
+    var didRunAutoCleanOnStartup = false
     var errorInfo = ""
     var errorShow = false {
         didSet {

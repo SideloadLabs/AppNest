@@ -501,3 +501,21 @@ struct LCTabBarItemView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
+
+extension UINavigationBar {
+    func attachProgressView(_ progressView: UIProgressView) {
+        // The bar itself also includes the large title and stacked search field.
+        let buttonRow = subviews.first {
+            let name = NSStringFromClass($0.classForCoder)
+            return name == "_UINavigationBarContentView" || name == "UIKit.NavigationBarContentView"
+        } ?? self
+        guard progressView.superview !== buttonRow else { return }
+        progressView.translatesAutoresizingMaskIntoConstraints = false
+        buttonRow.addSubview(progressView)
+        NSLayoutConstraint.activate([
+            progressView.leadingAnchor.constraint(equalTo: buttonRow.leadingAnchor),
+            progressView.trailingAnchor.constraint(equalTo: buttonRow.trailingAnchor),
+            progressView.bottomAnchor.constraint(equalTo: buttonRow.bottomAnchor)
+        ])
+    }
+}
