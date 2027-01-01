@@ -242,12 +242,13 @@ final class LCAppIconCell: UICollectionViewCell, LCSelectableCell {
         let key = "LCEditLayout"
         if changed && window != nil && !UIAccessibility.isReduceMotionEnabled {
             if editing {
-                // a small pop before the wobble
-                let pop = CASpringAnimation(keyPath: "transform.scale")
-                pop.fromValue = 0.86
-                pop.toValue = 1
-                pop.damping = 12
-                pop.duration = pop.settlingDuration
+                // A shrink and bounce before the wobble. It starts late because edit mode
+                // is usually entered from a menu, which still covers the icons while closing.
+                let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+                pop.values = [1, 0.8, 1.08, 1]
+                pop.keyTimes = [0, 0.35, 0.7, 1]
+                pop.duration = 0.45
+                pop.beginTime = CACurrentMediaTime() + 0.2
                 contentView.layer.add(pop, forKey: "LCEditPop")
             } else {
                 // settle back upright instead of snapping

@@ -26,6 +26,7 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
     private let card = UIView()
     private let selectionMark = LCSelectionMark(frame: .zero)
     private var rowLeading: NSLayoutConstraint!
+    private let row = UIStackView()
     private var progressObservation: AnyCancellable?
     private var location: String?
     private var selecting = false
@@ -85,7 +86,7 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
 
-        let row = UIStackView(arrangedSubviews: [icon, details, updateButton, launch])
+        [icon, details, updateButton, launch].forEach(row.addArrangedSubview)
         row.alignment = .center
         row.spacing = Self.spacing
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -127,6 +128,8 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
         onLaunch = nil
         onUpdate = nil
         selectionMark.layer.removeAllAnimations()
+        row.layer.removeAllAnimations()
+        layer.removeAllAnimations()
         onOpenSettings = nil
         icon.imageView.image = nil
     }
@@ -199,17 +202,14 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
         self.editing = editing
         doubleTap.isEnabled = !editing && !selecting
         accessibilityLabel = editing ? name.text : nil
-        let apply = {
-            self.updateButtons()
-            self.accessories = editing ? [.reorder(displayed: .always)] : []
-            self.layoutIfNeeded()
-        }
         if changed && window != nil && !UIAccessibility.isReduceMotionEnabled {
-            UIView.transition(with: self, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction],
-                              animations: apply)
-        } else {
-            apply()
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.35
+            layer.add(fade, forKey: "LCEditFade")
         }
+        updateButtons()
+        accessories = editing ? [.reorder(displayed: .always)] : []
     }
 
     func setSelection(_ selected: Bool?) {
@@ -227,21 +227,26 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
 
     func animateSelection(from previous: Bool?, to selected: Bool?) {
         selectionMark.animate(from: previous, to: selected)
-        // slide the row aside for the circle, or back
+        // Slide the row aside for the circle, or back. Core Animation only, like the circle:
+        // UIView animations are lost when the change arrives during a SwiftUI update.
         guard (previous == nil) != (selected == nil), !UIAccessibility.isReduceMotionEnabled else { return }
-        let entering = selected != nil
-        rowLeading.constant = entering ? 10 : 40
         contentView.layoutIfNeeded()
-        rowLeading.constant = entering ? 40 : 10
-        if !entering {
-            launch.alpha = 0
-            updateButton.alpha = 0
-        }
-        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0,
-                       options: [.allowUserInteraction]) {
-            self.launch.alpha = 1
-            self.updateButton.alpha = 1
-            self.contentView.layoutIfNeeded()
+        let slide = CASpringAnimation(keyPath: "transform.translation.x")
+        // start where the row was before its leading inset changed (10 <-> 40)
+        slide.fromValue = selected != nil ? -30 : 30
+        slide.toValue = 0
+        slide.damping = 22
+        slide.stiffness = 220
+        slide.duration = slide.settlingDuration
+        row.layer.add(slide, forKey: "LCSelectionSlide")
+        if selected == nil {
+            for button in [launch, updateButton] {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0
+                fade.toValue = 1
+                fade.duration = 0.35
+                button.layer.add(fade, forKey: "LCSelectionFade")
+            }
         }
     }
 }
