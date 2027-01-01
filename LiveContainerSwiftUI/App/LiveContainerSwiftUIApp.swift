@@ -123,6 +123,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     var body: some Scene {
         WindowGroup(id: "Main") {
             LCTabView()
+                .hidesStatusBarForFullScreenApps()
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .environmentObject(DataManager.shared.model)
         }

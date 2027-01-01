@@ -31,201 +31,59 @@ class SearchContext: ObservableObject {
     }
 }
 
-struct AppReplaceOption : Hashable {
-    var isReplace: Bool
-    var nameOfFolderToInstall: String
-    var appToReplace: LCAppModel?
-}
-
-// Which data folder a duplicate install uses; nil means a new one, made when it is first opened.
-struct DuplicateFolderChoice : Hashable {
-    var source: LCAppModel?
-}
-
-// Split into two views, each always present as its own ToolbarItem (see call site), rather than one
-// view whose *number* of children varies (1 in multiselect, 1 or 2 otherwise depending on
-private struct AppListSearchToolbarButton: View {
-    let show: Bool
-    @Binding var isSearchPresented: Bool
-    var body: some View {
-        if show {
-            Button {
-                isSearchPresented = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-            }
-        } else {
-            EmptyView()
-        }
-    }
-}
-
-private struct AppListSecondaryToolbarButton: View {
-    let isMultiSelectMode: Bool
-    let isDeleting: Bool
-    let selectedAppsForDeletion: Set<LCAppModel>
-    let installprogressVisible: Bool
-    let sideStoreExists: Bool
-    let darkModeIcon: Bool
-    let onIgnoreSelected: () -> Void
-    let onUnignoreSelected: () -> Void
-    let onOpenSideStore: () -> Void
-    let onHelp: () -> Void
-
-    // Self-contained rather than plumbed up as a parent-owned Binding — this button never needs to be told to
-    // show its own dialog from outside, so there's no reason to make the parent view own this state.
-    @State private var showOptions = false
-
-    var body: some View {
-        if isMultiSelectMode {
-            Button {
-                showOptions = true
-            } label: {
-                Image(systemName: "bell.slash")
-                    .foregroundColor(selectedAppsForDeletion.isEmpty ? .secondary : .primary)
-            }
-            .disabled(isDeleting || selectedAppsForDeletion.isEmpty)
-            .confirmationDialog(
-                "lc.tabView.updates".loc,
-                isPresented: $showOptions,
-                titleVisibility: .visible
-            ) {
-                Button("lc.appList.ignoreUpdatesSelected".loc) {
-                    onIgnoreSelected()
-                }
-                Button("lc.appList.unignoreUpdatesSelected".loc) {
-                    onUnignoreSelected()
-                }
-                Button("lc.common.cancel".loc, role: .cancel) {}
-            }
-        } else if installprogressVisible {
-            ProgressView().progressViewStyle(.circular).padding(.horizontal, 8)
-        } else if sideStoreExists {
-            Button(action: onOpenSideStore) {
-                IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                    .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight,
-                           height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
-            }
-        } else {
-            Button("Help", systemImage: "questionmark", action: onHelp)
-        }
-    }
-}
-
-struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State var didAppear = false
-    // ipa choosing stuff
-    @State var choosingIPA = false
-    @State var errorShow = false
-    @State var errorInfo = ""
-    
-    // ipa installing stuff
-    @State var installprogressVisible = false
-    @State var installProgressPercentage : Float = 0.0
-    @State var installObserver : NSKeyValueObservation?
-    
-    @State var installOptions: [AppReplaceOption]
-    @StateObject var installReplaceAlert = AlertHelper<AppReplaceOption>()
-    @StateObject var duplicateFolderAlert = AlertHelper<DuplicateFolderChoice>()
-    @State private var folderSources: [LCAppModel] = []
-    
-    @State var webViewOpened = false
-    @State var webViewURL : URL = URL(string: "about:blank")!
-    @StateObject private var webViewUrlInput = InputHelper()
-    
-    @StateObject private var installUrlInput = InputHelper()
-    
-    @State private var jitLog = ""
-    @StateObject private var jitAlert = YesNoHelper()
-    
-    @StateObject private var runWhenMultitaskAlert = YesNoHelper()
-    
-    @StateObject private var generatedIconStyleSelector = AlertHelper<GeneratedIconStyle>()
-    @State private var generatedIconStyleHasCustom = false
-    @State private var generatedIconStyleShowVariants = false
-    
-    @State var safariViewOpened = false
-    @State var safariViewURL = URL(string: "https://google.com")!
-    @State private var didRunAutoCleanOnStartup = false
-    
-    @State private var navigateTo : AnyView?
-    @State private var isNavigationActive = false
-    
-    @State private var helpPresent = false
-    
-    @EnvironmentObject private var sharedModel : SharedModel
-    // nil is the custom (hand-arranged) order
-    @AppStorage("LCAppListSortOrder", store: LCUtils.appGroupUserDefault) private var listSort: LCAppSortOrder?
-    
-    @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
-    @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
-    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .grid
-    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var appGridShowLabels = false
-    @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var iconColumns = LCAppGridLayout.defaultColumns
-    @State private var isEditingGrid = false
-    // actions of the grid icon last used, kept so its alerts and sheets can be presented
-    @State private var gridActions: LCAppBannerActions?
-    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
-    
-    @State private var isViewAppeared = false
-    
+// AppNest's app list: LiveContainer's UIKit list screen with the download tray on top
+struct LCAppListView: View {
+    // kept for the tab view; the UIKit search bar holds the query
     @ObservedObject var searchContext: SearchContext
-    @State private var isSearchPresented = false
-    private var downloadHelper: DownloadHelper { sharedModel.downloadHelper }
+    @StateObject private var state = LCAppListState()
+    @EnvironmentObject private var sharedModel: SharedModel
 
-    
-    // Multi-select: apps are selected once (freely, regardless of which action you
-    // intend), then Delete or Lock/Hide act directly on that selection.
-    @State private var isMultiSelectMode = false
-    @State private var selectedAppsForDeletion: Set<LCAppModel> = []
-    @State private var isDeleting = false
-    @State private var isDeleteArmed = false
-    @State private var isLockArmed = false
-    @State private var deleteAppData = false
-    @State private var deleteConfirmDialogPresented = false
-    @StateObject private var lockHideActionAlert = AlertHelper<String>()
-    @StateObject private var unhideActionAlert = AlertHelper<String>()
-    @State private var isDrainingInstallQueue = false
-
-    var sortedApps: [LCAppModel] {
-        sorted(sharedModel.apps)
-    }
-    
-    var sortedHiddenApps: [LCAppModel] {
-        sorted(sharedModel.hiddenApps)
+    init(searchContext: SearchContext) {
+        self.searchContext = searchContext
     }
 
-    // Sorting applies to the list; the grid is always arranged by hand.
-    private func sorted(_ apps: [LCAppModel]) -> [LCAppModel] {
-        guard appListInterfaceStyle == .list, let listSort else { return apps }
-        return apps.sorted(by: listSort.precedes)
-    }
-    
-    var filteredApps: [LCAppModel] {
-        let apps = sortedApps
-        if searchContext.debouncedQuery.isEmpty {
-            return apps
-        } else {
-            return apps.filter { app in
-                app.appInfo.displayName().localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                app.appInfo.bundleIdentifier()!.localizedCaseInsensitiveContains(searchContext.debouncedQuery)
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            LCAppListHost(state: state)
+                // the UIKit navigation stack insets its own content
+                .ignoresSafeArea()
+            if sharedModel.multiLCStatus != 2 && !state.isSelecting {
+                DownloadTrayView(
+                    manager: sharedModel.downloadHelper,
+                    onInstallIPA: { state.controller?.chooseIPA() },
+                    onInstallURL: { Task { await state.controller?.startInstallFromUrl() } }
+                )
             }
         }
-    }
-    
-    var filteredHiddenApps: [LCAppModel] {
-        let apps = sortedHiddenApps
-        if searchContext.debouncedQuery.isEmpty || !sharedModel.isHiddenAppUnlocked {
-            return apps
-        } else {
-            return apps.filter { app in
-                app.appInfo.displayName().localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                app.appInfo.bundleIdentifier()!.localizedCaseInsensitiveContains(searchContext.debouncedQuery)
+        .onChange(of: sharedModel.deepLink) { _ in state.controller?.handlePendingRequests() }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.InstallAppNotification)) { obj in
+            if let info = obj.object as? [String: Any], let installUrl = info["url"] as? URL {
+                sharedModel.pendingInstallQueue.append(SharedModel.PendingInstall(
+                    url: installUrl, isUpdate: (info["isUpdate"] as? Bool) == true,
+                    appName: info["appName"] as? String ?? "", iconURL: info["iconURL"] as? URL))
             }
         }
+        // @Published emits before the value is stored, so read the queues on the next turn
+        .onReceive(sharedModel.$pendingInstallURLs.receive(on: DispatchQueue.main)) { urls in
+            guard !urls.isEmpty else { return }
+            Task { await state.controller?.drainInstallQueue() }
+        }
+        .onReceive(sharedModel.$pendingInstallQueue.receive(on: DispatchQueue.main)) { queue in
+            guard !queue.isEmpty else { return }
+            Task { await state.controller?.drainPendingInstallQueue() }
+        }
+        .onDrop(of: [.url], isTargeted: nil) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in await state.controller?.askAndOpenLink(url.absoluteString) }
+            }
+            return true
+        }
     }
+}
 
+extension LCAppListView {
     /// Compares two semantic version strings (e.g. "1.2.3").
     /// Returns true if `sourceVersion` is newer than `installedVersion`.
     static func isSourceVersionNewer(_ sourceVersion: String, than installedVersion: String) -> Bool {
@@ -277,1845 +135,473 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         return best
     }
+}
 
-    private func updateAction(for app: LCAppModel) -> (() -> Void)? {
-        guard LCAddOn.isBuiltInEnabled(LCAddOn.updates) else { return nil }
-        guard let bundleId = app.appInfo.bundleIdentifier(),
-              let installedVersion = app.appInfo.version() else { return nil }
-        guard let updateVersion = Self.bestUpdateVersion(
-            for: bundleId,
-            installedVersion: installedVersion,
-            installedName: app.appInfo.displayName(),
-            sources: sharedModel.sourcesViewModel.sources
-        ) else { return nil }
-        let downloadURL = updateVersion.downloadURL
-        return {
-            // Stay on current tab — redirect will happen after download completes
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                // Find the source app to get its icon URL
-                let sourceIconURL: URL? = DataManager.shared.model.sourcesViewModel.sources
-                    .compactMap { $0.source }
-                    .flatMap { $0.apps }
-                    .first { $0.bundleIdentifier == app.appInfo.bundleIdentifier() }?
-                    .iconURL
-                NotificationCenter.default.post(
-                    name: NSNotification.InstallAppNotification,
-                    object: [
-                        "url": downloadURL,
-                        "appName": app.appInfo.displayName() as Any,
-                        "isUpdate": true,
-                        "iconURL": sourceIconURL as Any
-                    ]
-                )
+final class LCAppListState: ObservableObject {
+    @Published var isSelecting = false
+    weak var controller: LCAppListViewController?
+}
+
+struct LCAppListHost: UIViewControllerRepresentable {
+    let state: LCAppListState
+    @EnvironmentObject private var sharedModel: SharedModel
+    @EnvironmentObject var sceneDelegate: SceneDelegate
+    // nil is the custom (hand-arranged) order
+    @AppStorage("LCAppListSortOrder", store: LCUtils.appGroupUserDefault) var listSort: LCAppSortOrder?
+    @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) var layout: LCAppListLayout = .grid
+    @AppStorage("LCAppGridShowLabels", store: LCUtils.appGroupUserDefault) var showLabels = false
+    @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var columns = LCAppGridLayout.defaultColumns
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkIcon = false
+    // read so that toggling it refreshes the list
+    @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
+
+    func selectLayout(_ value: LCAppListLayout) { layout = value }
+    func selectListSort(_ value: LCAppSortOrder?) { listSort = value }
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let controller = LCAppListViewController(input: self)
+        state.controller = controller
+        return UINavigationController(rootViewController: controller)
+    }
+
+    func updateUIViewController(_ navigation: UINavigationController, context: Context) {
+        (navigation.viewControllers.first as? LCAppListViewController)?.update(self)
+    }
+}
+
+final class LCAppListViewController: UIViewController, LCAppGridHost, LCAppModelDelegate, UISearchResultsUpdating {
+    var input: LCAppListHost
+    var sharedModel: SharedModel { DataManager.shared.model }
+    var downloadHelper: DownloadHelper { sharedModel.downloadHelper }
+
+    // installing
+    var installing = false { didSet { setNeedsRefresh() } }
+    var installObserver: NSKeyValueObservation?
+    var isDrainingInstallQueue = false
+    var errorInfo = ""
+    var errorShow = false {
+        didSet {
+            if errorShow {
+                errorShow = false
+                showError(message: errorInfo)
             }
         }
     }
 
-    private var gridNavigationLink: some View {
-        NavigationLink(
-            destination: navigateTo,
-            isActive: Binding(
-                get: { isNavigationActive },
-                set: { newValue in
-                    if !newValue && isNavigationActive {
-                        closeNavigationView()
-                    } else {
-                        isNavigationActive = newValue
-                    }
-                }
-            ),
-            label: { EmptyView() }
-        )
-        .hidden()
-    }
-
-    private var canEditGrid: Bool {
-        sharedModel.multiLCStatus == 0 && searchContext.debouncedQuery.isEmpty && !isMultiSelectMode
-    }
-
-    private func gridOrder(hidden: Bool) -> LCAppGridOrder {
-        LCAppGridOrder(hidden: hidden, defaults: LCUtils.appGroupUserDefault, canWrite: canEditGrid)
-    }
-
-    private func toggleSelection(_ app: LCAppModel) {
-        guard isMultiSelectMode, !isDeleting else { return }
-        if selectedAppsForDeletion.contains(app) {
-            selectedAppsForDeletion.remove(app)
-        } else {
-            selectedAppsForDeletion.insert(app)
+    // multi-select
+    var isMultiSelectMode = false {
+        didSet {
+            if isMultiSelectMode && isEditing { setEditing(false, animated: false) }
+            input.state.isSelecting = isMultiSelectMode
+            setNeedsRefresh()
         }
     }
+    var selectedAppsForDeletion: Set<LCAppModel> = [] { didSet { setNeedsRefresh() } }
+    var isDeleting = false { didSet { setNeedsRefresh() } }
+    var isDeleteArmed = false { didSet { setNeedsRefresh() } }
+    var isLockArmed = false { didSet { setNeedsRefresh() } }
+    var deleteAppData = false { didSet { setNeedsRefresh() } }
 
-    private func gridMenu(for app: LCAppModel) -> UIMenu {
-        let base = actions(for: app).makeContextMenu()
-        guard canEditGrid else { return base }
-        let edit = UIAction(title: "lc.appList.editLayout".loc, image: UIImage(systemName: "square.grid.2x2")) { _ in
-            startEditingLayout()
-        }
-        return UIMenu(children: base.children + [UIMenu(options: .displayInline, children: [edit])])
+    // presentation
+    var appActions: LCAppBannerActions?
+    let actionsHost = UIHostingController(rootView: AnyView(EmptyView()))
+    weak var webController: UIViewController?
+
+    private var searchQuery = ""
+    private var refreshPending = false
+    private var didLoadApps = false
+    private let grid = LCAppGrid()
+    private let searchController = UISearchController(searchResultsController: nil)
+    private let sortButton = UIButton(type: .system)
+    let progressView = UIProgressView(progressViewStyle: .bar)
+    private var toolbarSignature = ""
+
+    init(input: LCAppListHost) {
+        self.input = input
+        super.init(nibName: nil, bundle: nil)
     }
 
-    // Rearranging edits the custom order, so the list switches to it.
-    private func startEditingLayout() {
-        if appListInterfaceStyle == .list {
-            listSort = nil
-        }
-        isEditingGrid = true
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private var gridBody: some View {
-        // With nothing saved yet, the current sort order becomes the starting arrangement.
-        // The grid is always arranged by hand; the list is too when its sort is "custom".
-        let manual = appListInterfaceStyle == .grid || listSort == nil
-        let apps = manual ? gridOrder(hidden: false).restore(filteredApps, id: \.gridIdentifier) : filteredApps
-        let hiddenApps = manual ? gridOrder(hidden: true).restore(filteredHiddenApps, id: \.gridIdentifier) : filteredHiddenApps
-        let unlocked = sharedModel.isHiddenAppUnlocked
-        let count = unlocked ? apps.count + hiddenApps.count : apps.count
-        let footer = count > 0 || searchContext.debouncedQuery != ""
-            ? "lc.appList.appCounter %lld".localizeWithFormat(count)
-            : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc)
-        let footerText = sharedModel.multiLCStatus == 2 ? footer + "\n\n" + "lc.appList.manageInPrimaryTip".loc : footer
-        return LCAppGridContainer(
-            apps: apps,
-            hidden: sharedModel.hiddenApps.isEmpty ? nil : (unlocked ? hiddenApps : []),
-            lockedCount: unlocked ? 0 : sharedModel.hiddenApps.count,
-            footer: footerText,
-            darkIcon: darkModeIcon,
-            showLabels: appGridShowLabels,
-            columns: iconColumns,
-            layout: appListInterfaceStyle,
-            canEditLayout: canEditGrid,
-            selection: isMultiSelectMode ? selectedAppsForDeletion : nil,
-            toggle: { toggleSelection($0) },
-            isEditing: $isEditingGrid,
-            launch: { launchFromGrid($0) },
-            openSettings: { app in
-                if !app.isAppRunning && !app.isSigningInProgress { actions(for: app).openSettings() }
-            },
-            updateAction: { updateAction(for: $0) },
-            menu: { gridMenu(for: $0) },
-            unlock: { Task { await authenticateUser() } },
-            openLink: { await openDroppedLink($0) },
-            saveOrder: { gridOrder(hidden: $1).save($0) }
-        )
-        // The collection view insets its own content, so an opening sidebar doesn't resize it through SwiftUI.
-        .ignoresSafeArea(.container)
-        .background(gridNavigationLink)
-        .onChange(of: isMultiSelectMode) { selecting in
-            if selecting { isEditingGrid = false }
-        }
-        .background {
-            if let gridActions {
-                Color.clear
-                    .modifier(LCAppActionsPresentation(actions: gridActions))
-                    .id(ObjectIdentifier(gridActions))
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if isEditingGrid {
-                Button("lc.common.done".loc) { isEditingGrid = false }
-                    .buttonStyle(.borderedProminent)
-                    .padding()
-                    .padding(.bottom, 80)
-            }
-        }
+    var canEditLayout: Bool {
+        sharedModel.multiLCStatus == 0 && searchQuery.isEmpty && !isMultiSelectMode
     }
-
-    private func actions(for app: LCAppModel) -> LCAppBannerActions {
-        if let gridActions, gridActions.model === app {
-            return gridActions
-        }
-        let actions = LCAppBannerActions(model: app, delegate: self, appDataFolders: $sharedModel.appDataFolderNames, tweakFolders: $sharedModel.tweakFolderNames, updateAction: updateAction(for: app))
-        // the menu is built during a UIKit callback; publish the state change afterwards
-        DispatchQueue.main.async { gridActions = actions }
-        return actions
-    }
-
-    private func launchFromGrid(_ app: LCAppModel) {
-        if #available(iOS 16.0, *), let folder = app.uiSelectedContainer?.folderName,
-           MultitaskManager.isUsing(container: folder) {
-            if #available(iOS 16.1, *), MultitaskWindowManager.openExistingAppWindow(dataUUID: folder) {
-                return
-            }
-            if MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: folder) {
-                return
-            }
-        }
-        guard !app.isAppRunning else { return }
-        let appActions = actions(for: app)
-        Task { await appActions.runApp() }
-    }
-
-    private func openDroppedLink(_ link: String) async {
+    func unlockHiddenApps() { if !isEditing { Task { await authenticateUser() } } }
+    func promptForLink(_ link: String) async {
         if URL(string: link)?.scheme?.lowercased() == "itms-services" {
             await installFromPlist(urlStr: link)
         } else {
             await installFromUrl(urlStr: link)
         }
     }
+    func saveOrder(_ identifiers: [String], hidden: Bool) { gridOrder(hidden: hidden).save(identifiers) }
 
-    init(searchContext: SearchContext) {
-        self.searchContext = searchContext
-        _installOptions = State(initialValue: [])
+    private func gridOrder(hidden: Bool) -> LCAppGridOrder {
+        LCAppGridOrder(hidden: hidden, defaults: LCUtils.appGroupUserDefault, canWrite: canEditLayout)
     }
-    
-    var body: some View {
-        ZStack(alignment: .bottom) {
-        NavigationView {
-            gridBody
-            .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Reserve space so app banners aren't hidden behind the download tray
-                if sharedModel.multiLCStatus != 2 && !isMultiSelectMode {
-                    Color.clear.frame(height: 80)
-                }
-            }
-            .onAppear {
-                if !didAppear {
-                    onAppear()
-                }
-            }
-            
-            .navigationTitle("lc.appList.myApps".loc)
-            .toolbar {
-                // Leading: search / spinner / SideStore / Help — the second slot swaps to bulk ignore/unignore updates during
-                // multiselect, in the same place the SideStore button (or spinner/Help, whichever would show)
-                ToolbarItem(placement: .topBarLeading) {
-                    AppListSearchToolbarButton(
-                        show: !isMultiSelectMode && SharedModel.isPhone,
-                        isSearchPresented: $isSearchPresented
-                    )
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    AppListSecondaryToolbarButton(
-                        isMultiSelectMode: isMultiSelectMode,
-                        isDeleting: isDeleting,
-                        selectedAppsForDeletion: selectedAppsForDeletion,
-                        installprogressVisible: installprogressVisible,
-                        sideStoreExists: UserDefaults.sideStoreExist(),
-                        darkModeIcon: darkModeIcon,
-                        onIgnoreSelected: ignoreUpdatesForSelectedApps,
-                        onUnignoreSelected: unignoreUpdatesForSelectedApps,
-                        onOpenSideStore: { LCUtils.openSideStore(delegate: self) },
-                        onHelp: { helpPresent = true }
-                    )
-                }
-                // Trailing: swaps between normal and multiselect content
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if isMultiSelectMode {
-                        // Delete-data toggle: only meaningful once delete intent is
-                        // armed (trash pressed once), so it's disabled until then.
-                        Button {
-                            withAnimation { deleteAppData.toggle() }
-                        } label: {
-                            Image(systemName: deleteAppData ? "externaldrive.fill.badge.minus" : "externaldrive.badge.minus")
-                                .foregroundColor(!isDeleteArmed ? .secondary : (deleteAppData ? .red : .primary))
-                        }
-                        .disabled(isDeleting || !isDeleteArmed)
 
-                        // Trash: first press arms delete intent (enables the data toggle above); second press with
-                        // apps selected confirms; second press with nothing selected disarms again.
-                        Button {
-                            withAnimation {
-                                if !isDeleteArmed {
-                                    isDeleteArmed = true
-                                    isLockArmed = false
-                                } else if selectedAppsForDeletion.isEmpty {
-                                    isDeleteArmed = false
-                                    deleteAppData = false
-                                } else {
-                                    deleteConfirmDialogPresented = true
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "trash")
-                                .foregroundColor(isDeleteArmed ? .red : .secondary)
-                        }
-                        .disabled(isDeleting || isLockArmed)
-                        .confirmationDialog(
-                            "lc.appList.deleteSelectedConfirm".loc,
-                            isPresented: $deleteConfirmDialogPresented,
-                            titleVisibility: .visible
-                        ) {
-                            Button("lc.common.delete".loc, role: .destructive) {
-                                Task { await deleteSelectedApps() }
-                            }
-                            Button("lc.common.cancel".loc, role: .cancel) {}
-                        } message: {
-                            Text("lc.appList.deleteSelectedMessage %lld".localizeWithFormat(selectedAppsForDeletion.count))
-                        }
+    // Rearranging edits the custom order, so the list switches to it.
+    func startEditingLayout() {
+        if input.layout == .list {
+            input.selectListSort(nil)
+        }
+        setEditing(true, animated: true)
+    }
 
-                        // Lock & Hide / Unlock & Unhide: same arm-then-act pattern as
-                        // Trash, so it's pressable before selecting anything too.
-                        Button {
-                            withAnimation {
-                                if !isLockArmed {
-                                    isLockArmed = true
-                                    isDeleteArmed = false
-                                    deleteAppData = false
-                                } else if selectedAppsForDeletion.isEmpty {
-                                    isLockArmed = false
-                                } else {
-                                    Task { await toggleLockHideSelectedApps() }
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "lock.shield.fill")
-                                .foregroundColor(isLockArmed ? .orange : .secondary)
-                        }
-                        .disabled(isDeleting || isDeleteArmed)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "lc.appList.myApps".loc
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        definesPresentationContext = true
+        if #available(iOS 16.0, *) {
+            navigationItem.preferredSearchBarPlacement = .stacked
+        }
+        navigationItem.hidesSearchBarWhenScrolling = true
 
-                        // Cancel multiselect
-                        Button {
-                            withAnimation {
-                                isMultiSelectMode = false
-                                selectedAppsForDeletion.removeAll()
-                                deleteAppData = false
-                                isDeleteArmed = false
-                                isLockArmed = false
-                            }
-                            sharedModel.isMultiSelectMode = false
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(.red)
-                                .font(.system(size: 18, weight: .semibold))
-                        }
-                        .disabled(isDeleting)
-                    } else {
-                        Button("lc.appList.openLink".loc, systemImage: "link") {
-                            Task { await onOpenWebViewTapped() }
-                        }
-                        if appListInterfaceStyle == .list {
-                            Menu {
-                                Picker("Sort by", selection: $listSort) {
-                                    Label("lc.appList.sort.custom".loc, systemImage: "list.bullet")
-                                        .tag(LCAppSortOrder?.none)
-                                    ForEach(LCAppSortOrder.allCases, id: \.self) { order in
-                                        Text(order.title).tag(Optional(order))
-                                    }
-                                }
-                            } label: {
-                                Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
-                            }
-                        }
-                        Menu {
-                            Picker("lc.appList.layout".loc, selection: $appListInterfaceStyle) {
-                                ForEach(LCAppListInterfaceStyle.allCases) { style in
-                                    Label(style.displayName, systemImage: style == .grid ? "square.grid.2x2" : "list.bullet")
-                                        .tag(style)
-                                }
-                            }
-                            Button("lc.appList.editLayout".loc, systemImage: "pencil") {
-                                startEditingLayout()
-                            }
-                            .disabled(!canEditGrid)
-                        } label: {
-                            Label("lc.appList.layout".loc,
-                                  systemImage: appListInterfaceStyle == .grid ? "square.grid.2x2" : "list.bullet")
-                        }
-                        Button {
-                            withAnimation { isMultiSelectMode = true }
-                            sharedModel.isMultiSelectMode = true
-                        } label: {
-                            Image(systemName: "checkmark.circle")
-                                .foregroundColor(.green)
-                                .font(.system(size: 18, weight: .semibold))
-                        }
-                    }
-                }
-                // Bottom bar: multiselect actions — 3 buttons, always tappable
-            }
-        }
-        .navigationViewStyle(StackNavigationViewStyle())
+        var sortStyle = UIButton.Configuration.plain()
+        sortStyle.contentInsets = .zero
+        sortStyle.imagePlacement = .trailing
+        sortStyle.imagePadding = 4
+        sortStyle.titleLineBreakMode = .byTruncatingTail
+        sortStyle.image = UIImage(systemName: "chevron.up.chevron.down",
+                                  withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption1))
+        sortButton.configuration = sortStyle
+        sortButton.showsMenuAsPrimaryAction = true
+        sortButton.accessibilityLabel = "lc.storage.sortBy".loc
+        sortButton.translatesAutoresizingMaskIntoConstraints = false
 
-        // ── Persistent download/install tray (hidden during multiselect) ──
-        if sharedModel.multiLCStatus != 2 && !isMultiSelectMode {
-            DownloadTrayView(
-                manager: sharedModel.downloadHelper,
-                onInstallIPA: { choosingIPA = true },
-                onInstallURL: { Task { await startInstallFromUrl() } }
-            )
-        }
+        // another window may have changed the shared layout
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated),
+                                               name: UIScene.didActivateNotification, object: nil)
+        grid.controller = self
+        let collection = grid.collection
+        // Search animates the top inset while the keyboard resizes the host.
+        // Keep the grid's top edge fixed even if its height and position animate out of sync.
+        collection.layer.anchorPoint = CGPoint(x: 0.5, y: 0)
+        collection.frame = view.bounds
+        collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(collection)
+        addChild(actionsHost)
+        actionsHost.view.frame = .zero
+        actionsHost.view.backgroundColor = .clear
+        view.addSubview(actionsHost.view)
+        actionsHost.didMove(toParent: self)
+        setContentScrollView(collection, for: .top)
+        update(input)
+    }
 
-        } // end ZStack
-        .alert("lc.common.error".loc, isPresented: $errorShow){
-            Button("lc.common.ok".loc, action: {
-            })
-            Button("lc.common.copy".loc, action: {
-                copyError()
-            })
-        } message: {
-            Text(errorInfo)
+    // runs once: app models report back to this controller
+    private func loadApps() {
+        guard !didLoadApps else { return }
+        didLoadApps = true
+        for app in sharedModel.apps + sharedModel.hiddenApps {
+            app.delegate = self
         }
-        .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa], multiple: false, callback: { fileUrls in
-            Task { await startInstallApp(fileUrls[0]) }
-        }, onDismiss: {
-            choosingIPA = false
-        })
-        .alert("lc.appList.installation".loc, isPresented: $installReplaceAlert.show) {
-            ForEach(installOptions, id: \.self) { installOption in
-                Button(role: installOption.isReplace ? .destructive : nil, action: {
-                    installReplaceAlert.close(result: installOption)
-                }, label: {
-                    Text(installOption.isReplace ? installOption.nameOfFolderToInstall : "lc.appList.installAsNew".loc)
-                })
-            
-            }
-            Button(role: .cancel, action: {
-                installReplaceAlert.close(result: nil)
-            }, label: {
-                Text("lc.appList.abortInstallation".loc)
-            })
-        } message: {
-            Text("lc.appList.installReplaceTip".loc)
-        }
-        .alert("lc.appList.duplicateFolder".loc, isPresented: $duplicateFolderAlert.show) {
-            ForEach(folderSources, id: \.self) { source in
-                Button {
-                    duplicateFolderAlert.close(result: DuplicateFolderChoice(source: source))
-                } label: {
-                    Text("lc.appList.duplicateFolderSame %@".localizeWithFormat(folderLabel(source)))
-                }
-            }
-            Button {
-                duplicateFolderAlert.close(result: DuplicateFolderChoice(source: nil))
-            } label: {
-                Text("lc.appList.duplicateFolderNew".loc)
-            }
-            Button("lc.appList.abortInstallation".loc, role: .cancel) {
-                duplicateFolderAlert.close(result: nil)
-            }
-        } message: {
-            Text("lc.appList.duplicateFolderTip".loc)
-        }
-        .alert("lc.webView.runApp".loc, isPresented: $runWhenMultitaskAlert.show) {
-            Button(role: .destructive) {
-                runWhenMultitaskAlert.close(result: true)
-            } label: {
-                Text("lc.common.continue".loc)
-            }
-            Button("lc.common.cancel".loc, role: .cancel) {
-                runWhenMultitaskAlert.close(result: false)
-            }
-        } message: {
-            Text("lc.appBanner.confirmRunWhenMultitasking".loc)
-        }
-        .alert("lc.appList.generatedIconStyleSelector.title".loc, isPresented:$generatedIconStyleSelector.show) {
-            Button {
-                generatedIconStyleSelector.close(result: .Light)
-            } label: {
-                Text("lc.appList.generatedIconStyleSelector.light".loc)
-            }
-            if generatedIconStyleShowVariants {
-                Button {
-                    generatedIconStyleSelector.close(result: .Dark)
-                } label: {
-                    Text("lc.appList.generatedIconStyleSelector.dark".loc)
-                }
-                Button {
-                    generatedIconStyleSelector.close(result: .Original)
-                } label: {
-                    Text("lc.appList.generatedIconStyleSelector.original".loc)
-                }
-            }
-            if generatedIconStyleHasCustom {
-                Button {
-                    generatedIconStyleSelector.close(result: .Custom)
-                } label: {
-                    Text("lc.appList.generatedIconStyleSelector.custom".loc)
-                }
-            }
-            Button("lc.common.cancel".loc, role: .cancel) {
-                generatedIconStyleSelector.close(result: nil)
-            }
-        }
-        // Lock options alert — for visible apps
-        .alert("Lock / Hide Apps", isPresented: $lockHideActionAlert.show) {
-            Button(role: .destructive) { lockHideActionAlert.close(result: "lockAndHide") } label: {
-                Text("Lock & Hide")
-            }
-            Button { lockHideActionAlert.close(result: "lockOnly") } label: {
-                Text("Lock Only")
-            }
-            Button("lc.common.cancel".loc, role: .cancel) { lockHideActionAlert.close(result: nil) }
-        } message: {
-            Text("Choose what to do with the selected \(selectedAppsForDeletion.filter { !$0.appInfo.isHidden }.count) app(s).")
-        }
-        // Unhide options alert — for hidden apps
-        .alert("Unhide / Unlock Apps", isPresented: $unhideActionAlert.show) {
-            Button(role: .destructive) { unhideActionAlert.close(result: "unlockAndUnhide") } label: {
-                Text("Unlock & Unhide")
-            }
-            Button { unhideActionAlert.close(result: "unhideOnly") } label: {
-                Text("Unhide Only")
-            }
-            Button("lc.common.cancel".loc, role: .cancel) { unhideActionAlert.close(result: nil) }
-        } message: {
-            Text("Choose what to do with the selected \(selectedAppsForDeletion.filter { $0.appInfo.isHidden }.count) hidden app(s).")
-        }
+        Task { await autoCleanEnabledAppsOnStartup() }
+    }
 
-        .textFieldAlert(
-            isPresented: $webViewUrlInput.show,
-            title:  "lc.appList.enterUrlTip".loc,
-            text: $webViewUrlInput.initVal,
-            placeholder: "scheme://",
-            action: { newText in
-                webViewUrlInput.close(result: newText)
-            },
-            actionCancel: {_ in
-                webViewUrlInput.close(result: nil)
-            }
-        )
-        .textFieldAlert(
-            isPresented: $installUrlInput.show,
-            title:  "lc.appList.installUrlInputTip".loc,
-            text: $installUrlInput.initVal,
-            placeholder: "https://",
-            action: { newText in
-                installUrlInput.close(result: newText)
-            },
-            actionCancel: {_ in
-                installUrlInput.close(result: nil)
-            }
-        )
-        .sheet(isPresented: $jitAlert.show, onDismiss: {
-            jitAlert.close(result: false)
-        }) {
-            JITEnablingModal
+    @objc private func sceneActivated(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, notification.object as? UIScene === scene else { return }
+        refresh()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Attach after the initial scroll position is set so search starts collapsed.
+        if navigationItem.searchController == nil {
+            navigationItem.searchController = searchController
         }
-        .onChange(of: jitAlert.show) { newValue in
-            sharedModel.isJITModalOpen = newValue
+        navigationController?.navigationBar.attachProgressView(progressView)
+        attachSortButton()
+        handlePendingRequests()
+    }
+
+    func handlePendingRequests() {
+        if let webPage = UserDefaults.standard.string(forKey: "webPageToOpen") {
+            UserDefaults.standard.removeObject(forKey: "webPageToOpen")
+            Task { await openWebView(urlString: webPage) }
         }
-        .fullScreenCover(isPresented: $webViewOpened) {
-            LCWebView(url: $webViewURL, isPresent: $webViewOpened, itmsServicesHandler: { urlStr in
-                await installFromPlist(urlStr: urlStr)
-            })
-        }
-        .fullScreenCover(isPresented: $safariViewOpened) {
-            SafariView(url: $safariViewURL)
-        }
-        .sheet(isPresented: $helpPresent) {
-            LCHelpView(isPresent: $helpPresent)
-        }
-        .onAppear() {
-            if !isViewAppeared {
-                if let webpageUrlStr = UserDefaults.standard.string(forKey: "webPageToOpen") {
-                    Task { await openWebView(urlString: webpageUrlStr) }
-                    UserDefaults.standard.set(nil, forKey: "webPageToOpen")
-                }
-                
-                guard sharedModel.selectedTab == .apps, let link = sharedModel.deepLink else { return }
-                sharedModel.deepLink = nil
-                handleURL(url: link)
-                isViewAppeared = true
-            }
-        }
-        .onChange(of: sharedModel.deepLink) { link in
-            guard sharedModel.selectedTab == .apps, let link else { return }
+        if sharedModel.selectedTab == .apps, let link = sharedModel.deepLink {
             sharedModel.deepLink = nil
+            closeNavigationView()
             handleURL(url: link)
         }
-        .onDrop(of: [.url], isTargeted: nil) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, error in
-                guard let url else { return }
-                Task {
-                    guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {
-                        return
-                    }
-                    await openWebView(urlString: urlToOpen)
-                }
-            }
-            return true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.InstallAppNotification)) { obj in
-            if let obj2 = obj.object as? [String: Any], let installUrl = obj2["url"] as? URL {
-                let name = obj2["appName"] as? String ?? ""
-                let iconURL = obj2["iconURL"] as? URL
-                let isUpdateFlag = (obj2["isUpdate"] as? Bool) == true
-                let entry = SharedModel.PendingInstall(url: installUrl, isUpdate: isUpdateFlag, appName: name, iconURL: iconURL)
-                sharedModel.pendingInstallQueue.append(entry)
-            }
-        }
-        // Drain the legacy bulk-install queue (Update All path).
-        .onReceive(sharedModel.$pendingInstallURLs) { urls in
-            guard !urls.isEmpty else { return }
-            Task { await drainInstallQueue() }
-        }
-        // Drain the structured install queue — processes each entry fully before next.
-        .onReceive(sharedModel.$pendingInstallQueue) { queue in
-            guard !queue.isEmpty else { return }
-            Task { await drainPendingInstallQueue() }
-        }
-        .apply {
-            if #available(iOS 17.0, *) {
-                $0.searchable(text: $searchContext.query, isPresented: $isSearchPresented)
-            } else {
-                $0.searchable(text: $searchContext.query)
-            }
-        }
-
-    }
-    
-    var JITEnablingModal : some View {
-        NavigationView {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text("lc.appBanner.waitForJitMsg".loc)
-                        .padding(.vertical)
-                        .id(0)
-                    
-                    HStack {
-                        Text(jitLog)
-                            .font(.system(size: 12).monospaced())
-                            .fixedSize(horizontal: false, vertical: false)
-                            .textSelection(.enabled)
-                        Spacer()
-                    }
-                    
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal)
-                .onAppear {
-                    proxy.scrollTo(0)
-                }
-            }
-            .navigationTitle("lc.appBanner.waitForJitTitle".loc)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("lc.common.cancel".loc, role: .cancel) {
-                        jitAlert.close(result: false)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        jitAlert.close(result: true)
-                    } label: {
-                        Text("lc.appBanner.jitLaunchNow".loc)
-                    }
-                }
-            }
-        }
-    }
-    
-    func onOpenWebViewTapped() async {
-        guard let urlToOpen = await webViewUrlInput.open(), urlToOpen != "" else {
-            return
-        }
-        await openWebView(urlString: urlToOpen)
-        
-    }
-    func onAppear() {
-        for app in sharedModel.apps {
-            app.delegate = self
-        }
-        for app in sharedModel.hiddenApps {
-            app.delegate = self
-        }
-        Task {
-            await autoCleanEnabledAppsOnStartup()
-        }
-        didAppear = true
-    }
-    
-    func autoCleanEnabledAppsOnStartup() async {
-        if didRunAutoCleanOnStartup {
-            return
-        }
-        didRunAutoCleanOnStartup = true
-        
-        let appsToConsider = sharedModel.apps + sharedModel.hiddenApps
-        for app in appsToConsider {
-            if !app.uiAutoCleanCacheOnLaunch {
-                continue
-            }
-            guard let bundlePath = app.appInfo.bundlePath() else {
-                continue
-            }
-            
-            let containerTargets = app.uiContainers.map { container in
-                LCAppContainerTarget(url: container.containerURL, needsSecurityScope: container.storageBookMark != nil)
-            }
-            
-            do {
-                let cleanupResult = try await Task.detached(priority: .utility) {
-                    try lcClearAppCacheAndTemp(bundlePath: bundlePath, containerTargets: containerTargets)
-                }.value
-                
-                app.appInfo.clearIconCache()
-                app.appInfo.recordAutoClean(withBytesSaved: cleanupResult.removedBytes)
-                app.objectWillChange.send()
-            } catch {
-                NSLog("[LC] auto-clean failed for %@: %@", app.displayName, error.localizedDescription)
-            }
-        }
-    }
-    
-    
-    func openWebView(urlString: String) async {
-        guard var urlToOpen = URLComponents(string: urlString), urlToOpen.url != nil else {
-            errorInfo = "lc.appList.urlInvalidError".loc
-            errorShow = true
-            return
-        }
-        if urlToOpen.scheme == nil || urlToOpen.scheme! == "" {
-            urlToOpen.scheme = "https"
-        }
-        
-        if urlToOpen.scheme?.lowercased() == "itms-services" {
-            await installFromPlist(urlStr: urlString)
-            return
-        }
-        
-        if urlToOpen.scheme != "https" && urlToOpen.scheme != "http" {
-            var appToLaunch : LCAppModel? = nil
-            var appListsToConsider = [sharedModel.apps]
-            if sharedModel.isHiddenAppUnlocked {
-                appListsToConsider.append(sharedModel.hiddenApps)
-            }
-            appLoop:
-            for appList in appListsToConsider {
-                for app in appList {
-                    if let schemes = app.appInfo.urlSchemes() {
-                        for scheme in schemes {
-                            if let scheme = scheme as? String, scheme == urlToOpen.scheme {
-                                appToLaunch = app
-                                break appLoop
-                            }
-                        }
-                    }
-                }
-            }
-
-
-            guard let appToLaunch = appToLaunch else {
-                errorInfo = "lc.appList.schemeCannotOpenError %@".localizeWithFormat(urlToOpen.scheme!)
-                errorShow = true
-                return
-            }
-            
-            if appToLaunch.appInfo.isLocked && !sharedModel.isHiddenAppUnlocked {
-                do {
-                    if !(try await LCUtils.authenticateUser()) {
-                        return
-                    }
-                } catch {
-                    errorInfo = error.localizedDescription
-                    errorShow = true
-                    return
-                }
-            }
-            
-            do {
-                try await appToLaunch.runApp(urlStr: urlToOpen.url!.absoluteString)
-            } catch {
-                errorInfo = error.localizedDescription
-                errorShow = true
-            }
-            
-            return
-        }
-        webViewURL = urlToOpen.url!
-        if webViewOpened {
-            webViewOpened = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: {
-                webViewOpened = true
-            })
-        } else {
-            webViewOpened = true
-        }
+        if !sharedModel.pendingInstallURLs.isEmpty { Task { await drainInstallQueue() } }
+        if !sharedModel.pendingInstallQueue.isEmpty { Task { await drainPendingInstallQueue() } }
     }
 
-
-    
-    func startInstallApp(_ fileUrl:URL) async {
-        do {
-            self.installprogressVisible = true
-            try await installIpaFile(fileUrl)
-            try FileManager.default.removeItem(at: fileUrl)
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-            self.installprogressVisible = false
-        }
-    }
-    
-    nonisolated func decompress(_ path: String, _ destination: String ,_ progress: Progress) async -> Int32 {
-        extract(path, destination, progress)
-    }
-    
-    func installIpaFile(_ url:URL, wasUpdate: Bool = false) async throws {
-        let fm = FileManager()
-        
-        let installProgress = Progress.discreteProgress(totalUnitCount: 100)
-        self.installProgressPercentage = 0.0
-        self.installObserver = installProgress.observe(\.fractionCompleted) { p, v in
-            DispatchQueue.main.async {
-                self.installProgressPercentage = Float(p.fractionCompleted)
-            }
-        }
-        let decompressProgress = Progress.discreteProgress(totalUnitCount: 100)
-        installProgress.addChild(decompressProgress, withPendingUnitCount: 80)
-        let payloadPath = fm.temporaryDirectory.appendingPathComponent("Payload")
-        if fm.fileExists(atPath: payloadPath.path) {
-            try fm.removeItem(at: payloadPath)
-        }
-        
-        // decompress
-        guard await decompress(url.path, fm.temporaryDirectory.path, decompressProgress) == 0 else {
-            throw "lc.appList.urlFileIsNotIpaError".loc
-        }
-
-        let payloadContents = try fm.contentsOfDirectory(atPath: payloadPath.path)
-        var appBundleName : String? = nil
-        for fileName in payloadContents {
-            if fileName.hasSuffix(".app") {
-                appBundleName = fileName
-                break
-            }
-        }
-        guard let appBundleName = appBundleName else {
-            throw "lc.appList.bundleNotFondError".loc
-        }
-
-        let appFolderPath = payloadPath.appendingPathComponent(appBundleName)
-        
-        guard let newAppInfo = LCAppInfo(bundlePath: appFolderPath.path) else {
-            throw "lc.appList.infoPlistCannotReadError".loc
-        }
-
-        // ── Update validation ───────────────────────────────────────────────── If this install was triggered
-        // from the Updates tab (wasUpdate == true), verify the extracted IPA's bundle ID matches an
-        if wasUpdate, let downloadedBundleId = newAppInfo.bundleIdentifier() {
-            let allApps = sharedModel.apps + sharedModel.hiddenApps
-            if let reason = LCUpdatesValidator.validateIfMarkedAsUpdate(
-                downloadedBundleId: downloadedBundleId,
-                allApps: allApps
-            ) {
-                // Clean up extracted payload
-                try? fm.removeItem(at: payloadPath)
-                self.installprogressVisible = false
-                throw reason
-            }
-        }
-        // ─────────────────────────────────────────────────────────────────────
-
-        var appRelativePath = "\(newAppInfo.bundleIdentifier()!.sanitizeNonACSII()).app"
-        var outputFolder = LCPath.bundlePath.appendingPathComponent(appRelativePath)
-        var appToReplace : LCAppModel? = nil
-        // Folder exist! show alert for user to choose which bundle to replace
-        var sameBundleIdApp = sharedModel.apps.filter { app in
-            return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
-        }
-        if sameBundleIdApp.count == 0 {
-            sameBundleIdApp = sharedModel.hiddenApps.filter { app in
-                return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
-            }
-            
-            // we found a hidden app, we need to authenticate before proceeding
-            if sameBundleIdApp.count > 0 && !sharedModel.isHiddenAppUnlocked {
-                do {
-                    if !(try await LCUtils.authenticateUser()) {
-                        self.installprogressVisible = false
-                        return
-                    }
-                } catch {
-                    errorInfo = error.localizedDescription
-                    errorShow = true
-                    self.installprogressVisible = false
-                    return
-                }
-            }
-            
-        }
-        
-        if fm.fileExists(atPath: outputFolder.path) || sameBundleIdApp.count > 0 {
-            appRelativePath = "\(newAppInfo.bundleIdentifier()!)_\(Int(CFAbsoluteTimeGetCurrent())).app"
-
-            // When this is an update (triggered from the Updates tab), automatically
-            // replace the first matching installed app without showing the dialog.
-            if wasUpdate, let existingApp = sameBundleIdApp.first {
-                let replaceOption = AppReplaceOption(
-                    isReplace: true,
-                    nameOfFolderToInstall: existingApp.appInfo.relativeBundlePath,
-                    appToReplace: existingApp
-                )
-                if existingApp.uiIsShared {
-                    outputFolder = LCPath.lcGroupBundlePath.appendingPathComponent(replaceOption.nameOfFolderToInstall)
-                } else {
-                    outputFolder = LCPath.bundlePath.appendingPathComponent(replaceOption.nameOfFolderToInstall)
-                }
-                appRelativePath = replaceOption.nameOfFolderToInstall
-                appToReplace = existingApp
-                try fm.removeItem(at: outputFolder)
-            } else {
-                self.installOptions = [AppReplaceOption(isReplace: false, nameOfFolderToInstall: appRelativePath)]
-                
-                for app in sameBundleIdApp {
-                    self.installOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
-                }
-
-                guard let installOptionChosen = await installReplaceAlert.open() else {
-                    // user cancelled
-                    self.installprogressVisible = false
-                    try fm.removeItem(at: payloadPath)
-                    return
-                }
-                
-                if let appToReplace = installOptionChosen.appToReplace, appToReplace.uiIsShared {
-                    outputFolder = LCPath.lcGroupBundlePath.appendingPathComponent(installOptionChosen.nameOfFolderToInstall)
-                } else {
-                    outputFolder = LCPath.bundlePath.appendingPathComponent(installOptionChosen.nameOfFolderToInstall)
-                }
-                appRelativePath = installOptionChosen.nameOfFolderToInstall
-                appToReplace = installOptionChosen.appToReplace
-                if installOptionChosen.isReplace {
-                    try fm.removeItem(at: outputFolder)
-                }
-            }
-        }
-
-        // Installing a duplicate: ask which data folder it should use.
-        var folderSource: LCAppModel?
-        if appToReplace == nil {
-            // apps that were never opened have no folder to share yet
-            let candidates = sameBundleIdApp.filter { $0.appInfo.dataUUID != nil }
-            if !candidates.isEmpty {
-                await MainActor.run { folderSources = candidates }
-                // the previous alert has to finish dismissing first
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                guard let choice = await duplicateFolderAlert.open() else {
-                    self.installprogressVisible = false
-                    try fm.removeItem(at: payloadPath)
-                    return
-                }
-                folderSource = choice.source
-                // a shared app's folder is only reachable from another shared app
-                if let folderSource, folderSource.uiIsShared {
-                    outputFolder = LCPath.lcGroupBundlePath.appendingPathComponent(appRelativePath)
-                }
-            }
-        }
-
-        // If updating an existing app: show progress bar on its banner.
-        // Set synchronously on main actor so the UI updates before file move.
-        if let appToReplace {
-            await MainActor.run {
-                appToReplace.setSigningState(true, progress: 0.0)
-                self.installprogressVisible = false
-            }
-            // Feed installProgress percentage into the app model's signProgress
-            let observer = installProgress.observe(\.fractionCompleted) { p, _ in
-                DispatchQueue.main.async {
-                    appToReplace.setSigningState(true, progress: p.fractionCompleted)
-                }
-            }
-            _ = observer // retain
-        }
-
-        // Move it!
-        try fm.moveItem(at: appFolderPath, to: outputFolder)
-        let finalNewApp = LCAppInfo(bundlePath: outputFolder.path)
-        finalNewApp?.relativeBundlePath = appRelativePath
-        
-        guard let finalNewApp else {
-            errorInfo = "lc.appList.appInfoInitError".loc
-            errorShow = true
-            return
-        }
-        
-        // patch and sign it
-        var signError : String? = nil
-        var signSuccess = false
-        await withUnsafeContinuation({ c in
-            if appToReplace?.uiDontSign ?? false || LCUtils.appGroupUserDefault.bool(forKey: "LCDontSignApp") {
-                finalNewApp.dontSign = true
-            }
-            finalNewApp.patchExecAndSignIfNeed(completionHandler: { success, error in
-                signError = error
-                signSuccess = success
-                c.resume()
-            }, progressHandler: { signProgress in
-                installProgress.addChild(signProgress!, withPendingUnitCount: 20)
-            }, forceSign: false)
-        })
-        
-        // we leave it unsigned even if signing failed
-        if let signError {
-            if signSuccess {
-                errorInfo = "\("lc.appList.signSuccessWithError".loc)\n\n\(signError)"
-            } else {
-                errorInfo = signError.loc
-            }
-            errorShow = true
-        }
-        
-        if let appToReplace {
-            LCAppModel.copy(fromApp: appToReplace, toAppInfo: finalNewApp)
-        } else {
-            // An IPA exported from LiveContainer carries LCAppInfo.plist, including the source app's
-            // data folders. A separate install starts without them and gets its own on first launch.
-            finalNewApp.containerInfo = nil
-            finalNewApp.dataUUID = nil
-            if let folderSource {
-                finalNewApp.containerInfo = folderSource.appInfo.containerInfo
-                finalNewApp.dataUUID = folderSource.appInfo.dataUUID
-                finalNewApp.isShared = folderSource.uiIsShared
-            }
-            // enable SDK version spoof by default
-            finalNewApp.spoofSDKVersion = true
-            // Set TweakLoader defaults for new apps (disable by default for security)
-            finalNewApp.dontInjectTweakLoader = true
-            finalNewApp.dontLoadTweakLoader = true
-        }
-        finalNewApp.installationDate = Date.now
-        
-        DispatchQueue.main.async {
-            if let appToReplace {
-                // Clear per-app progress state before swapping the model out
-                appToReplace.setSigningState(false, progress: 0.0)
-
-                let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
-                if appToReplace.uiIsHidden {
-                    sharedModel.hiddenApps.removeAll { $0 == appToReplace }
-                    sharedModel.hiddenApps.append(newAppModel)
-                } else {
-                    sharedModel.apps.removeAll { $0 == appToReplace }
-                    sharedModel.apps.append(newAppModel)
-                }
-            } else {
-                let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
-                sharedModel.apps.append(newAppModel)
-            }
-            self.sharedModel.syncSharedGuestURLIndex()
-            self.installprogressVisible = false
-        }
-    }
-    
-    private func folderLabel(_ app: LCAppModel) -> String {
-        let containers = app.appInfo.containers
-        let folder = containers.first { $0.folderName == app.appInfo.dataUUID }?.name ?? app.appInfo.dataUUID ?? ""
-        return "\(app.displayName): \(folder)"
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        attachSortButton()
     }
 
-    func startInstallFromUrl() async {
-        guard let installUrlStr = await installUrlInput.open(), installUrlStr.count > 0 else {
-            return
-        }
-        if let url = URL(string:installUrlStr), url.scheme?.lowercased() == "itms-services" {
-            await installFromPlist(urlStr: installUrlStr)
-            return
-        }
-        await installFromUrl(urlStr: installUrlStr)
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        sortButton.removeFromSuperview()
+        progressView.removeFromSuperview()
+        if isEditing { setEditing(false, animated: false) }
     }
-    
-    func installFromPlist(urlStr: String) async {
-        if self.installprogressVisible {
-            return
-        }
-        
-        if sharedModel.multiLCStatus == 2 {
-            errorInfo = "lc.appList.manageInPrimaryTip".loc
-            errorShow = true
-            return
-        }
-        
-        var plistUrlStr = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        if plistUrlStr.lowercased().hasPrefix("itms-services://") {
-            if let urlComponents = URLComponents(string: plistUrlStr),
-               let queryItems = urlComponents.queryItems,
-               let urlParam = queryItems.first(where: { $0.name == "url" })?.value {
-                plistUrlStr = urlParam
-            } else {
-                errorInfo = "lc.appList.plistInvalidError".loc
-                errorShow = true
-                return
-            }
-        }
-        
-        guard let plistUrl = URL(string: plistUrlStr) else {
-            errorInfo = "lc.appList.urlInvalidError".loc
-            errorShow = true
-            return
-        }
-        
-        do {
-            let (data, _) = try await URLSession.shared.data(from: plistUrl)
-            
-            guard let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-                  let items = plist["items"] as? [[String: Any]],
-                  let firstItem = items.first,
-                  let assets = firstItem["assets"] as? [[String: Any]] else {
-                errorInfo = "lc.appList.plistParseError".loc
-                errorShow = true
-                return
-            }
-            
-            var ipaUrlStr: String?
-            for asset in assets {
-                if let kind = asset["kind"] as? String, kind == "software-package",
-                   let url = asset["url"] as? String {
-                    ipaUrlStr = url
-                    break
-                }
-            }
-            
-            guard let ipaUrlStr else {
-                errorInfo = "lc.appList.plistNoIpaError".loc
-                errorShow = true
-                return
-            }
-            
-            await installFromUrl(urlStr: ipaUrlStr)
-            
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-        }
+
+    func update(_ input: LCAppListHost) {
+        self.input = input
+        refresh()
     }
-    
-    func installFromUrl(urlStr: String, isUpdate: Bool = false) async {
-        // ignore any install request if we are installing another app
-        if self.installprogressVisible {
-            return
-        }
-        
-        if sharedModel.multiLCStatus == 2 {
-            errorInfo = "lc.appList.manageInPrimaryTip".loc
-            errorShow = true
-            return
-        }
-        
-        guard var installUrl = URL(string: urlStr) else {
-            errorInfo = "lc.appList.urlInvalidError".loc
-            errorShow = true
-            return
-        }
-        
-        // Don't set installprogressVisible yet — the download phase shows
-        // progress via the persistent DownloadTrayView overlay.
-        defer {
-            self.installprogressVisible = false
-        }
-        
-        if installUrl.isFileURL {
-            // install from local, we directly call local install method
-            let fileExtension = installUrl.pathExtension.lowercased()
-            if fileExtension != "ipa" && fileExtension != "tipa" {
-                errorInfo = "lc.appList.urlFileIsNotIpaError".loc
-                errorShow = true
-                return
-            }
-            
-            let fm = FileManager.default
-            var didStartAccessing = false
-            if !fm.isReadableFile(atPath: installUrl.path),
-               let bookmarkData = LCUtils.appGroupUserDefault.data(forKey: "LCLaunchExtensionFileBookmark") {
-                do {
-                    var isStale = false
-                    let resolvedURL = try URL(
-                        resolvingBookmarkData: bookmarkData,
-                        options: URL.BookmarkResolutionOptions(rawValue: 1 << 10),
-                        relativeTo: nil,
-                        bookmarkDataIsStale: &isStale
-                    )
-                    installUrl = resolvedURL
-                    didStartAccessing = resolvedURL.startAccessingSecurityScopedResource()
-                } catch {
-                    errorInfo =  "Failed to resolve shared IPA bookmark: \(error.localizedDescription)"
-                    errorShow = true
-                    return
-                }
-            }
 
-            if !fm.isReadableFile(atPath: installUrl.path) && !didStartAccessing {
-                didStartAccessing = installUrl.startAccessingSecurityScopedResource()
-            }
-
-            if !fm.isReadableFile(atPath: installUrl.path) && !didStartAccessing {
-                errorInfo = "lc.appList.ipaAccessError".loc
-                errorShow = true
-                return
-            }
-            
-            defer {
-                if didStartAccessing {
-                    installUrl.stopAccessingSecurityScopedResource()
-                }
-            }
-            
-            do {
-                try await installIpaFile(installUrl)
-            } catch {
-                errorInfo = error.localizedDescription
-                errorShow = true
-            }
-            
-            do {
-                // delete ipa if it's in inbox
-                var shouldDelete = false
-                if let documentsDirectory = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
-                    let inboxURL = documentsDirectory.appendingPathComponent("Inbox")
-                    shouldDelete = installUrl.deletingLastPathComponent().standardizedFileURL == inboxURL.standardizedFileURL
-                }
-                if shouldDelete {
-                    try fm.removeItem(at: installUrl)
-                }
-            } catch {
-                errorInfo = error.localizedDescription
-                errorShow = true
-            }
-            return
-        }
-        
-        do {
-            let fileManager = FileManager.default
-            // Use a unique filename to prevent collisions between concurrent downloads
-            let ext = installUrl.pathExtension.isEmpty ? "ipa" : installUrl.pathExtension
-            let destinationURL = fileManager.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(ext)
-
-            // Build a display name for the tray. If a caller
-            // pre-set _pendingLegacyName (e.g.
-            let presetName = downloadHelper._pendingLegacyName
-            let rawName    = installUrl.lastPathComponent
-            let displayName = !presetName.isEmpty ? presetName
-                : (rawName.hasSuffix(".ipa")  ? String(rawName.dropLast(4))
-                :  rawName.hasSuffix(".tipa") ? String(rawName.dropLast(5))
-                :  rawName)
-            downloadHelper._pendingLegacyName = ""
-
-            // Use the isUpdate parameter passed directly — more reliable than shared state
-            let wasUpdate = isUpdate || downloadHelper.isUpdate
-            downloadHelper.isUpdate = false
-
-            // Consume pending icon URL now (before enqueue clears it) so the
-            // icon is reliably attached to the item regardless of thread timing.
-            let pendingIcon = downloadHelper._pendingIconURL
-            downloadHelper._pendingIconURL = nil
-
-            let item = DownloadItem(
-                url: installUrl,
-                destinationURL: destinationURL,
-                appName: displayName,
-                iconURL: pendingIcon,
-                isUpdate: wasUpdate
-            )
-            let itemID = downloadHelper.enqueue(item: item)
-
-            // Phase 1: wait until the item appears in the queue AND is marked active.
-            // _start sets isActive via DispatchQueue.main.async, so we must poll.
-            var becameActive = false
-            for _ in 0..<100 { // up to 5 seconds
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                if downloadHelper.items.contains(where: { $0.id == itemID && $0.isActive }) {
-                    becameActive = true
-                    break
-                }
-                // Also bail early if it was cancelled before becoming active
-                if downloadHelper.items.first(where: { $0.id == itemID })?.isCancelled == true {
-                    return
-                }
-            }
-            guard becameActive else { return } // timed out — bail silently
-
-            // Phase 2: wait until download finishes (item no longer active)
-            while downloadHelper.items.contains(where: { $0.id == itemID && $0.isActive }) {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-
-            // Bail silently if cancelled
-            guard !(downloadHelper.items.first(where: { $0.id == itemID })?.isCancelled ?? false)
-            else { return }
-
-            // Verify the downloaded file actually exists before proceeding
-            guard fileManager.fileExists(atPath: destinationURL.path) else {
-                errorInfo = "Download completed but file not found at destination."
-                errorShow = true
-                return
-            }
-
-            // Download done — start install/sign phase.
-            // Switch to apps tab so the per-app sign progress bar is visible.
-            await MainActor.run {
-                withAnimation { DataManager.shared.model.selectedTab = .apps }
-            }
-            self.installprogressVisible = true
-            self.installProgressPercentage = 0.0
-            try await installIpaFile(destinationURL, wasUpdate: wasUpdate)
-            try? fileManager.removeItem(at: destinationURL)
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-        }
-        
+    func appDidLaunch() {
+        if input.layout == .list && input.listSort == .lastLaunched { setNeedsRefresh() }
     }
-    
-    func removeApp(app: LCAppModel) {
-        DispatchQueue.main.async {
-            sharedModel.apps.removeAll { now in
-                return app == now
-            }
-            sharedModel.hiddenApps.removeAll { now in
-                return app == now
-            }
-            self.sharedModel.syncSharedGuestURLIndex()
-        }
-    }
-    
+
     func appLaunchAvailabilityDidChange() {
-        DispatchQueue.main.async {
-            self.sharedModel.syncSharedGuestURLIndex()
+        sharedModel.syncSharedGuestURLIndex()
+    }
+
+    // coalesces several property changes into one pass
+    private func setNeedsRefresh() {
+        guard !refreshPending else { return }
+        refreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshPending = false
+            self?.refresh()
         }
     }
-    
-    func launchAppWithBundleId(bundleId : String, container : String?, openURL: String? = nil, forceJIT: Bool? = nil) async {
-        if bundleId == "" {
-            return
+
+    // Sorting applies to the list; the grid is always arranged by hand.
+    private func arranged(_ apps: [LCAppModel], hidden: Bool) -> [LCAppModel] {
+        var result = apps
+        if input.layout == .list, let listSort = input.listSort {
+            result = result.sorted(by: listSort.precedes)
         }
-        var appFound : LCAppModel? = nil
-        var isFoundAppLocked = false
-        for app in sharedModel.apps {
-            if app.appInfo.relativeBundlePath == bundleId {
-                appFound = app
-                if app.appInfo.isLocked {
-                    isFoundAppLocked = true
-                }
-                break
+        if !searchQuery.isEmpty && (!hidden || sharedModel.isHiddenAppUnlocked) {
+            result = result.filter {
+                $0.appInfo.displayName().localizedCaseInsensitiveContains(searchQuery) ||
+                $0.appInfo.bundleIdentifier()!.localizedCaseInsensitiveContains(searchQuery)
             }
         }
-        if appFound == nil {
-            for app in sharedModel.hiddenApps {
-                if app.appInfo.relativeBundlePath == bundleId {
-                    appFound = app
-                    isFoundAppLocked = true
-                    break
-                }
-            }
+        // With nothing saved yet, the current sort order becomes the starting arrangement.
+        if input.layout == .grid || input.listSort == nil {
+            result = gridOrder(hidden: hidden).restore(result, id: \.gridIdentifier)
         }
-        
-        if appFound == nil && bundleId == "builtinSideStore" {
-            appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
-        }
-        
-        if isFoundAppLocked && !sharedModel.isHiddenAppUnlocked {
-            do {
-                let result = try await LCUtils.authenticateUser()
-                if !result {
-                    return
-                }
-            } catch {
-                errorInfo = error.localizedDescription
-                errorShow = true
-                return
-            }
-        }
-        
-        guard let appFound else {
-            errorInfo = "lc.appList.appNotFoundError".loc
-            errorShow = true
-            return
-        }
-
-        let targetContainer = container ?? appFound.uiDefaultDataFolder
-        if let openURL,
-           let targetContainer,
-           var runningLC = LCSharedUtils.getContainerUsingLCScheme(withFolderName: targetContainer) {
-            runningLC = (runningLC as NSString).deletingPathExtension
-            let encodedOpenURL = Data(openURL.utf8).base64EncodedString()
-            var components = URLComponents()
-            components.scheme = runningLC
-            components.host = "livecontainer-launch"
-            components.queryItems = [
-                URLQueryItem(name: "bundle-name", value: bundleId),
-                URLQueryItem(name: "container-folder-name", value: targetContainer),
-                URLQueryItem(name: "open-url", value: encodedOpenURL)
-            ]
-            if let forceJIT {
-                components.queryItems?.append(URLQueryItem(name: "jit", value: forceJIT ? "true" : "false"))
-            }
-            if let urlToOpen = components.url, UIApplication.shared.canOpenURL(urlToOpen) {
-                await UIApplication.shared.open(urlToOpen)
-                return
-            }
-        }
-
-        if let openURL {
-            UserDefaults.standard.setValue(openURL, forKey: "launchAppUrlScheme")
-        }
-
-        
-        let targetDataUUID = container ?? appFound.appInfo.dataUUID ?? ""
-
-
-        // switch mode
-    if launchInMultitaskMode {
-        do {
-            try await appFound.runApp(multitask: nil, containerFolderName: container, urlStr: openURL, forceJIT: forceJIT)
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-        }
-    } else {
-        do {
-            try await appFound.runApp(containerFolderName: container, urlStr: openURL, forceJIT: forceJIT)
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-        }
-    }
-}
-    
-    func authenticateUser() async {
-        do {
-            if !(try await LCUtils.authenticateUser()) {
-                return
-            }
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-            return
-        }
-    }
-    
-    func jitLaunch(appName: String, classicMode: UInt) async {
-        await jitLaunch(withScript: "", appName: appName, classicMode: classicMode)
+        return result
     }
 
-    func jitLaunch(withScript script: String, appName: String, classicMode: UInt) async {
-        await MainActor.run {
-            jitLog = ""
+    func refresh() {
+        guard isViewLoaded else { return }
+        loadApps()
+        let unlocked = sharedModel.isHiddenAppUnlocked
+        let strict = LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding")
+        let apps = arranged(sharedModel.apps, hidden: false)
+        let hiddenApps = arranged(sharedModel.hiddenApps, hidden: true)
+        let count = unlocked ? apps.count + hiddenApps.count : apps.count
+        var footer: String = count > 0 || !searchQuery.isEmpty
+            ? "lc.appList.appCounter %lld".localizeWithFormat(count)
+            : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc)
+        if sharedModel.multiLCStatus == 2 {
+            footer += "\n\n" + "lc.appList.manageInPrimaryTip".loc
         }
-        let enableJITTask = Task {
-
-            let _ = await LCUtils.askForJIT(withScript: script, appName: appName, classicMode: classicMode) { newMsg in
-                Task { await MainActor.run {
-                    self.jitLog += "\(newMsg)\n"
-                }}
-            }
-            guard let _ = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) else {
-                return
-            }
-        }
-        guard let result = await jitAlert.open(), result else {
-            UserDefaults.standard.removeObject(forKey: "selected")
-            enableJITTask.cancel()
-            return
-        }
-        LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
-
-    }
-    
-    private func multitaskPIDJITBundleId(for appToLaunch: LCAppModel) -> String {
-        appToLaunch.appInfo.relativeBundlePath ?? appToLaunch.bundleIdentifier
-    }
-
-    private func targetGuestBundleIdForPIDJIT() -> String {
-        if let selectedBundlePath = UserDefaults.standard.string(forKey: "selected") {
-            let appListsToConsider: [[LCAppModel]] = [sharedModel.apps, sharedModel.hiddenApps]
-            for appList in appListsToConsider {
-                if let app = appList.first(where: { $0.appInfo.relativeBundlePath == selectedBundlePath }) {
-                    return app.bundleIdentifier
-                }
-            }
-        }
-        return Bundle.main.bundleIdentifier ?? ""
-    }
-
-    private func multitaskPIDJITRelayScheme(for appToLaunch: LCAppModel) -> String? {
-        let currentScheme = LCUtils.appUrlScheme()?.lowercased()
-        let runningScheme = LCSharedUtils.getContainerUsingLCScheme(withFolderName: appToLaunch.uiDefaultDataFolder)
-        if let runningScheme,
-           runningScheme.lowercased() != currentScheme {
-            return runningScheme
+        // strict hiding leaves no trace of the hidden section until it is unlocked
+        var hiddenSection: [LCAppModel]? = nil
+        if !sharedModel.hiddenApps.isEmpty && (unlocked || !strict) {
+            hiddenSection = unlocked ? hiddenApps : []
         }
 
-        var freeScheme: String?
-        LCUtils.forEachInstalledLC(isFree: true) { scheme, shouldBreak in
-            if scheme.lowercased() != currentScheme {
-                freeScheme = scheme
-                shouldBreak = true
-            }
-        }
-        return freeScheme
-    }
-    
-    private func openJITInAnotherLC(encodedURL: String, appToLaunch: LCAppModel, errorMessage: String) async -> Bool {
-        let freeScheme = multitaskPIDJITRelayScheme(for: appToLaunch)
-        guard let freeScheme else {
-            errorInfo = errorMessage
-            errorShow = true
-            return false
-        }
-
-        guard let launchURL = URL(string: "\(freeScheme)://open-url?url=\(encodedURL)") else {
-            errorInfo = "lc.appList.urlInvalidError".loc
-            errorShow = true
-            return false
-        }
-
-        LCUtils.appGroupUserDefault.set(multitaskPIDJITBundleId(for: appToLaunch), forKey: "LCLaunchExtensionBundleID")
-        LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-        await UIApplication.shared.open(launchURL)
-        return true
-    }
-
-    func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
-        await MainActor.run {
-            let encodedData = script?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-            
-            if let jitEnabler = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) {
-                if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
-                    let encoded = encodedData.map { "&script=\($0)" } ?? ""
-                    if jitEnabler == .StosDebugLC {
-                        if let app = sharedModel.apps.first(where: { app in
-                            app.appInfo.urlSchemes().contains("stosdebug") &&
-                            (sharedModel.multiLCStatus != 2 || app.appInfo.isShared)
-                        }) {
-                            let urlString = "stosdebug://enableJIT?bundleId=\(multitaskPIDJITBundleId(for: app))&appName=\(appName)&pid=\(pid)&relaunchApp=false&forcePID=true\(encoded)"
-                            let encodedStr = Data(urlString.utf8).base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-                            Task { _ = await openJITInAnotherLC(encodedURL: encodedStr, appToLaunch: app, errorMessage: "No free LiveContainer is available. Please either: \n(1)close one, \n(2)install a new one, \n(3)choose another method to enable JIT.") }
-                        } else {
-                            errorInfo = "StosDebug is not found. Please install it first and switch it to shared app."
-                            errorShow = true
-                            return
-                        }
-                    } else {
-                        if let url = URL(string: "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(appName)&pid=\(pid)&forcePID=true\(encoded)") {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    return
-                }
-
-                let encoded = encodedData.map { "&script-data=\($0)" } ?? ""
-                if let url = URL(string: "stikjit://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)&pid=\(pid)\(encoded)") {
-                    if jitEnabler == .StikJITLC {
-                        if let app = sharedModel.apps.first(where: { app in
-                            app.appInfo.urlSchemes().contains("stikjit") &&
-                            (sharedModel.multiLCStatus != 2 || app.appInfo.isShared)
-                        }) {
-                            Task { await openWebView(urlString: url.absoluteString) }
-                        } else {
-                        let targetBundleId = UserDefaults.standard.string(forKey: "selected") ?? targetGuestBundleIdForPIDJIT()
-                        let encodedAppName = appName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? appName
-                        var urlString = "stosdebug://enableJIT?bundleId=\(targetBundleId)&appName=\(encodedAppName)&pid=\(pid)&relaunchApp=false&forcePID=true"
-                        if let encodedData, !encodedData.isEmpty {
-                            urlString += "&script=\(encodedData)"
-                        }
-                        if let url = URL(string: urlString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    return
-                }
-            }
-
-            let encodedStikDirect = encodedData.map { "&script-data=\($0)" } ?? ""
-                if jitEnabler == .StikJITLC {
-                    if let app = sharedModel.apps.first(where: { app in
-                        return app.appInfo.urlSchemes().contains("stikjit") &&
-                        (sharedModel.multiLCStatus != 2 || app.appInfo.isShared)
-                    }) {
-                        let urlString = "stikjit://enable-jit?bundle-id=\(multitaskPIDJITBundleId(for: app))&pid=\(pid)\(encodedStikDirect)"
-                        let encodedStr = Data(urlString.utf8).base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-                        Task { _ = await openJITInAnotherLC(encodedURL: encodedStr, appToLaunch: app, errorMessage: "No free LiveContainer is available. Please either: \n(1)close one, \n(2)install a new one, \n(3)choose another method to enable JIT.") }
-                    } else {
-                        errorInfo = "StikDebug is not found. Please install it first and switch it to shared app."
-                        errorShow = true
-                        return
-                        }
-                    } else if let url = URL(string: "stikjit://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)&pid=\(pid)\(encodedStikDirect)") {
-                    UIApplication.shared.open(url)
-                }
-            }
-        }
-    }
-
-    func showRunWhenMultitaskAlert() async -> Bool? {
-        return await runWhenMultitaskAlert.open()
-    }
-    
-    func installMdm(data: Data) {
-        safariViewURL = URL(string:"data:application/x-apple-aspen-config;base64,\(data.base64EncodedString())")!
-        safariViewOpened = true
-    }
-    
-    func openNavigationView(view: AnyView) {
-        navigateTo = view
-        isNavigationActive = true
-    }
-    
-    func promptForGeneratedIconStyle(hasCustomIcon: Bool) async -> GeneratedIconStyle? {
-        generatedIconStyleHasCustom = hasCustomIcon
-        if #available(iOS 18.0, *) {
-            generatedIconStyleShowVariants = true
-            return await generatedIconStyleSelector.open()
+        // room for the download tray
+        additionalSafeAreaInsets.bottom = sharedModel.multiLCStatus != 2 && !isMultiSelectMode ? 80 : 0
+        progressView.isHidden = !installing
+        grid.display(apps, hidden: hiddenSection, skeletonCount: unlocked ? 0 : sharedModel.hiddenApps.count,
+                     footer: footer, darkIcon: input.darkIcon, showLabels: input.showLabels, columns: input.columns,
+                     layout: input.layout, selection: isMultiSelectMode ? selectedAppsForDeletion : nil, animateChanges: true)
+        if isEditing && !canEditLayout {
+            setEditing(false, animated: false)
         } else {
-            // pre-iOS 18 has no light/dark/original variants, so only prompt
-            // (light vs custom) when there's a custom icon to choose
-            generatedIconStyleShowVariants = false
-            return hasCustomIcon ? await generatedIconStyleSelector.open() : .Light
+            grid.setEditingLayout(isEditing)
         }
-    }
-    
-    func closeNavigationView() {
-        isNavigationActive = false
-        // Clear destination after the pop animation completes so the
-        // navigation bar title restores cleanly without a flash.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            navigateTo = nil
-        }
-    }
-    
-    func copyError() {
-        UIPasteboard.general.string = errorInfo
+        updateToolbar()
     }
 
-    /// Installs URLs from sharedModel.pendingInstallURLs one at a time.
-    /// Each URL is dequeued before starting so concurrent calls self-cancel.
-    /// All items in the pending queue come from the Updates tab so isUpdate=true.
-    func drainInstallQueue() async {
-        while true {
-            guard !sharedModel.pendingInstallURLs.isEmpty else { return }
-            let url = sharedModel.pendingInstallURLs.removeFirst()
-            // All items from pendingInstallURLs come from Updates tab — always isUpdate=true
-            await installFromUrl(urlStr: url.absoluteString, isUpdate: true)
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        guard editing != isEditing, !editing || canEditLayout else { return }
+        super.setEditing(editing, animated: animated)
+        if editing {
+            view.endEditing(true)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+        searchController.searchBar.isUserInteractionEnabled = !editing
+        grid.setEditingLayout(editing)
+        updateToolbar()
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if searchQuery != text {
+            searchQuery = text
+            refresh()
         }
     }
 
-    /// Drains the structured PendingInstall queue one entry at a time.
-    /// Each entry carries its own isUpdate flag, appName, and iconURL so
-    /// there is no shared-state race. The full flow is: download → wait for
-    /// completion → switch to apps tab → install/sign.
-    func drainPendingInstallQueue() async {
-        // Only one drain loop at a time — subsequent calls exit immediately
-        guard !isDrainingInstallQueue else { return }
-        isDrainingInstallQueue = true
-        defer { isDrainingInstallQueue = false }
+    // MARK: - Navigation bar
 
-        while true {
-            guard !sharedModel.pendingInstallQueue.isEmpty else { return }
-            let entry = await MainActor.run {
-                sharedModel.pendingInstallQueue.removeFirst()
+    private func updateToolbar() {
+        sortButton.isHidden = input.layout != .list || isEditing || isMultiSelectMode
+        let sortTitle = input.listSort?.title ?? "lc.appList.sort.custom".loc
+        // rebuilding the items closes open menus, so only do it when something they show changed
+        let signature = "\(isEditing)|\(isMultiSelectMode ? String(selectedAppsForDeletion.isEmpty) : "-")|\(installing)|\(isDeleting)|\(isDeleteArmed)|\(isLockArmed)|\(deleteAppData)|\(input.layout.rawValue)|\(sortTitle)|\(canEditLayout)|\(input.darkIcon)"
+        guard signature != toolbarSignature else { return }
+        toolbarSignature = signature
+
+        sortButton.configuration?.title = sortTitle
+        sortButton.accessibilityValue = sortTitle
+        sortButton.menu = makeSortMenu()
+
+        if isEditing {
+            navigationItem.leftBarButtonItems = nil
+            navigationItem.rightBarButtonItems = [UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                self?.setEditing(false, animated: true)
+            })]
+        } else if isMultiSelectMode {
+            navigationItem.leftBarButtonItems = [makeIgnoreUpdatesItem(enabled: !selectedAppsForDeletion.isEmpty && !isDeleting)]
+            let cancel = makeItem("xmark.circle.fill", "lc.common.cancel".loc, tint: .systemRed) { $0.cancelSelecting() }
+            cancel.isEnabled = !isDeleting
+            let lock = makeItem("lock.shield.fill", "Lock / Hide Apps",
+                                tint: isLockArmed ? .systemOrange : .secondaryLabel) { $0.tapLock() }
+            lock.isEnabled = !isDeleting && !isDeleteArmed
+            let trash = makeItem("trash", "lc.common.delete".loc,
+                                 tint: isDeleteArmed ? .systemRed : .secondaryLabel) { $0.tapTrash() }
+            trash.isEnabled = !isDeleting && !isLockArmed
+            let data = makeItem(deleteAppData ? "externaldrive.fill.badge.minus" : "externaldrive.badge.minus",
+                                "lc.common.delete".loc,
+                                tint: deleteAppData ? .systemRed : .label) { $0.deleteAppData.toggle() }
+            data.isEnabled = !isDeleting && isDeleteArmed
+            navigationItem.rightBarButtonItems = [cancel, lock, trash, data]
+        } else {
+            var left = [UIBarButtonItem]()
+            if installing {
+                let spinner = UIActivityIndicatorView(style: .medium)
+                spinner.startAnimating()
+                left.append(UIBarButtonItem(customView: spinner))
+            } else if UserDefaults.sideStoreExist() {
+                left.append(makeSideStoreItem())
+            } else {
+                left.append(makeItem("questionmark", "lc.helpView.title".loc) { $0.showHelp() })
             }
-            await MainActor.run {
-                if !entry.appName.isEmpty {
-                    downloadHelper._pendingLegacyName = entry.appName
-                }
-                if let icon = entry.iconURL {
-                    downloadHelper._pendingIconURL = icon
-                }
+            navigationItem.leftBarButtonItems = left
+            let select = makeItem("checkmark.circle", "Select", tint: .systemGreen) {
+                $0.isMultiSelectMode = true
+                $0.sharedModel.isMultiSelectMode = true
             }
-            await installFromUrl(urlStr: entry.url.absoluteString, isUpdate: entry.isUpdate)
+            let link = makeItem("link", "lc.appList.openLink".loc) { c in Task { await c.askAndOpenLink() } }
+            navigationItem.rightBarButtonItems = [select, makeLayoutItem(), link]
         }
     }
 
-    func deleteSelectedApps() async {
-        guard !selectedAppsForDeletion.isEmpty else {
-            await MainActor.run {
-                errorInfo = "No apps selected. Tap apps in the list to select them first."
-                errorShow = true
-            }
-            return
+    // the action reads the newest input, not the one the item was built with
+    private func makeItem(_ symbol: String, _ label: String, tint: UIColor? = nil,
+                          action: @escaping (LCAppListViewController) -> Void) -> UIBarButtonItem {
+        let item = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            action(self)
+        })
+        item.tintColor = tint
+        item.accessibilityLabel = label
+        return item
+    }
+
+    private func makeIgnoreUpdatesItem(enabled: Bool) -> UIBarButtonItem {
+        let menu = UIMenu(title: "lc.tabView.updates".loc, children: [
+            UIAction(title: "lc.appList.ignoreUpdatesSelected".loc) { [weak self] _ in self?.ignoreUpdatesForSelectedApps() },
+            UIAction(title: "lc.appList.unignoreUpdatesSelected".loc) { [weak self] _ in self?.unignoreUpdatesForSelectedApps() }
+        ])
+        let item = UIBarButtonItem(image: UIImage(systemName: "bell.slash"), menu: menu)
+        item.isEnabled = enabled
+        return item
+    }
+
+    private func makeLayoutItem() -> UIBarButtonItem {
+        func image(_ layout: LCAppListLayout) -> UIImage? {
+            UIImage(systemName: layout == .grid ? "square.grid.2x2" : "list.bullet")
         }
-        
-        // Snapshot the set so UI changes mid-loop don't affect iteration
-        let appsToDelete = selectedAppsForDeletion
-        let removeData = deleteAppData
-        // Snapshot container info before deletion (bundle removal would make re-reading unreliable)
-        let stillUsed = sharedModel.dataFolderNames(usedByAppsOtherThan: Set(appsToDelete))
-        let containerSnapshots: [LCAppModel: [LCContainer]] = Dictionary(uniqueKeysWithValues: appsToDelete.map { ($0, $0.appInfo.containers.filter { !stillUsed.contains($0.folderName) }) })
-        let legacyUUIDs: [LCAppModel: String?] = Dictionary(uniqueKeysWithValues: appsToDelete.map { ($0, $0.appInfo.dataUUID) })
-        
-        await MainActor.run { isDeleting = true }
-        
-        let fm = FileManager()
-        for app in appsToDelete {
-            guard let bundlePath = app.appInfo.bundlePath() else { continue }
-            do {
-                try fm.removeItem(atPath: bundlePath)
-                removeApp(app: app)
-                if removeData {
-                    for container in containerSnapshots[app] ?? [] {
-                        // containerURL already accounts for isShared (private vs group path)
-                        try? fm.removeItem(at: container.containerURL)
-
-                        // App group isolation folders (both private and shared variants)
-                        let privateAppGroup = LCPath.appGroupPath.appendingPathComponent(container.folderName)
-                        try? fm.removeItem(at: privateAppGroup)
-
-                        let sharedAppGroup = LCPath.lcGroupAppGroupPath.appendingPathComponent(container.folderName)
-                        try? fm.removeItem(at: sharedAppGroup)
-
-                        LCUtils.removeAppKeychain(dataUUID: container.folderName)
-                        DispatchQueue.main.async {
-                            sharedModel.appDataFolderNames.removeAll { $0 == container.folderName }
-                        }
-                    }
-                    // Legacy: handle apps whose containerInfo was nil but dataUUID exists.
-                    // Bootstrap stores these under both private and shared data paths.
-                    if let legacyUUID = legacyUUIDs[app] ?? nil, !stillUsed.contains(legacyUUID) {
-                        let privateLegacy = LCPath.dataPath.appendingPathComponent(legacyUUID)
-                        try? fm.removeItem(at: privateLegacy)
-
-                        let sharedLegacy = LCPath.lcGroupDataPath.appendingPathComponent(legacyUUID)
-                        try? fm.removeItem(at: sharedLegacy)
-
-                        DispatchQueue.main.async {
-                            sharedModel.appDataFolderNames.removeAll { $0 == legacyUUID }
-                        }
-                    }
-                }
-            } catch {
-                // continue deleting others even if one fails
+        let choices = LCAppListLayout.allCases.map { mode in
+            UIAction(title: mode.displayName, image: image(mode), state: input.layout == mode ? .on : .off) { [weak self] _ in
+                self?.input.selectLayout(mode)
+                self?.setNeedsRefresh()
             }
         }
-        
-        await MainActor.run {
-            withAnimation {
-                selectedAppsForDeletion.removeAll()
-                isMultiSelectMode = false
-                deleteAppData = false
-                isDeleteArmed = false
-                isDeleting = false
+        let edit = UIAction(title: "lc.appList.editLayout".loc, image: UIImage(systemName: "pencil"),
+                            attributes: canEditLayout ? [] : .disabled) { [weak self] _ in
+            self?.startEditingLayout()
+        }
+        let item = UIBarButtonItem(image: image(input.layout), menu: UIMenu(children: [
+            UIMenu(options: [.displayInline, .singleSelection], children: choices),
+            UIMenu(options: .displayInline, children: [edit])
+        ]))
+        item.accessibilityLabel = "lc.appList.layout".loc
+        item.accessibilityValue = input.layout.displayName
+        return item
+    }
+
+    private func attachSortButton() {
+        // Search temporarily detaches the large title row. Keep all constraints inside it.
+        guard let bar = navigationController?.navigationBar, bar.topItem === navigationItem,
+              let row = bar.subviews.first(where: {
+                  String(describing: type(of: $0)).hasSuffix("NavigationBarLargeTitleView")
+              }),
+              sortButton.superview !== row else { return }
+        let inset = LCAppGridLayout.horizontalInset
+        let font = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .largeTitle).pointSize, weight: .bold)
+        let titleWidth = (title ?? "").size(withAttributes: [.font: font]).width
+        row.addSubview(sortButton)
+        let availableWidth = sortButton.widthAnchor.constraint(lessThanOrEqualTo: row.safeAreaLayoutGuide.widthAnchor,
+                                                               constant: -(titleWidth + 2 * inset + 12))
+        availableWidth.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            sortButton.trailingAnchor.constraint(equalTo: row.safeAreaLayoutGuide.trailingAnchor, constant: -inset),
+            sortButton.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -5),
+            sortButton.heightAnchor.constraint(equalToConstant: 44),
+            sortButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            availableWidth
+        ])
+    }
+
+    private func makeSortMenu() -> UIMenu {
+        let orders: [LCAppSortOrder?] = [nil] + LCAppSortOrder.allCases
+        let choices = orders.map { order in
+            UIAction(title: order?.title ?? "lc.appList.sort.custom".loc,
+                     state: input.listSort == order ? .on : .off) { [weak self] _ in
+                self?.input.selectListSort(order)
             }
-            sharedModel.isMultiSelectMode = false
         }
+        return UIMenu(options: .singleSelection, children: choices)
     }
 
-    func lockAndHideSelectedApps() async {
-        await toggleLockHideSelectedApps()
+    private func makeSideStoreItem() -> UIBarButtonItem {
+        let button = UIButton(type: .custom)
+        button.accessibilityLabel = "SideStore"
+        button.addAction(UIAction { [weak self] _ in guard let self else { return }
+            LCUtils.openSideStore(delegate: self) }, for: .primaryActionTriggered)
+
+        let icon = BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(input.darkIcon)
+        let imageView = UIImageView(image: icon?.withRenderingMode(.alwaysOriginal) ?? UIImage(systemName: "app"))
+        let side = min(32, UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).lineHeight.rounded())
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.layer.cornerCurve = .continuous
+        imageView.layer.cornerRadius = side * 16 / 60
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(imageView)
+        let height = button.heightAnchor.constraint(equalToConstant: 44)
+        height.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 44),
+            height,
+            imageView.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            imageView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            imageView.widthAnchor.constraint(equalToConstant: side),
+            imageView.heightAnchor.constraint(equalToConstant: side)
+        ])
+        return UIBarButtonItem(customView: button)
     }
-
-    /// Handles both directions with per-group action choice dialogs:
-    /// - Visible apps → show lock dialog (Lock & Hide / Lock Only / Hide Only / Cancel)
-    /// - Hidden apps  → show unhide dialog (Unlock & Unhide / Unhide Only / Cancel)
-    /// Both groups are processed simultaneously if both are selected.
-    func toggleLockHideSelectedApps() async {
-        guard !selectedAppsForDeletion.isEmpty else { return }
-
-        let visibleApps = selectedAppsForDeletion.filter { !$0.appInfo.isHidden }
-        let hiddenApps  = selectedAppsForDeletion.filter {  $0.appInfo.isHidden }
-
-        // Ask for lock action if any visible apps are selected
-        var lockAction: String? = nil
-        if !visibleApps.isEmpty {
-            lockAction = await lockHideActionAlert.open()
-            guard lockAction != nil else { return } // cancelled
-        }
-
-        // Ask for unhide action if any hidden apps are selected
-        var unhideAction: String? = nil
-        if !hiddenApps.isEmpty {
-            unhideAction = await unhideActionAlert.open()
-            guard unhideAction != nil else { return } // cancelled
-        }
-
-        isDeleting = true
-
-        await MainActor.run {
-            // Process visible apps
-            if let action = lockAction {
-                for app in visibleApps {
-                    if action == "lockAndHide" {
-                        // Lock switch ON + Hide switch ON → move to hidden section
-                        app.applyBatchState(locked: true, hidden: true)
-                        sharedModel.apps.removeAll { $0 == app }
-                        if !sharedModel.hiddenApps.contains(app) {
-                            sharedModel.hiddenApps.append(app)
-                        }
-                        if let schemes = app.appInfo.urlSchemes() as? [String] {
-                            UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
-                                .removeObjects(in: schemes)
-                        }
-                    } else if action == "lockOnly" {
-                        // Lock switch ON, Hide switch OFF — app stays visible
-                        app.applyBatchState(locked: true, hidden: false)
-                    }
-                }
-            }
-
-            // Process hidden apps
-            if let action = unhideAction {
-                for app in hiddenApps {
-                    if action == "unhideOnly" {
-                        // Hide switch OFF only — lock switch unchanged
-                        app.applyBatchState(locked: app.appInfo.isLocked, hidden: false)
-                    } else if action == "unlockAndUnhide" {
-                        // Both switches OFF
-                        app.applyBatchState(locked: false, hidden: false)
-                    }
-
-                    // Move from hidden list back to visible
-                    sharedModel.hiddenApps.removeAll { $0 == app }
-                    if !sharedModel.apps.contains(app) {
-                        sharedModel.apps.append(app)
-                    }
-                    // Restore URL schemes
-                    if let schemes = app.appInfo.urlSchemes() as? [String] {
-                        let existing = UserDefaults.lcShared()
-                            .array(forKey: "LCGuestURLSchemes") as? [String] ?? []
-                        let toAdd = schemes.filter { !existing.contains($0) }
-                        UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
-                            .addObjects(from: toAdd)
-                    }
-                }
-            }
-
-            withAnimation {
-                selectedAppsForDeletion.removeAll()
-                isMultiSelectMode = false
-                isDeleting = false
-            }
-            sharedModel.isMultiSelectMode = false
-        }
-    }
-
-    /// Sets the "Ignore Updates" setting for every selected app — they'll stop
-    /// appearing in the Updates tab entirely, for any version, until this is
-    /// turned back off (per-app, from LCAppSettingsView, or via the inverse
-    /// bulk action below).
-    func ignoreUpdatesForSelectedApps() {
-        guard !selectedAppsForDeletion.isEmpty else { return }
-        for app in selectedAppsForDeletion {
-            app.appInfo.ignoreUpdates = true
-            app.uiIgnoreUpdates = true
-        }
-        exitMultiSelectAfterMenuAction()
-    }
-
-    /// Inverse of the above — clears "Ignore Updates" for every selected app
-    /// so they can appear in the Updates tab again.
-    func unignoreUpdatesForSelectedApps() {
-        guard !selectedAppsForDeletion.isEmpty else { return }
-        for app in selectedAppsForDeletion {
-            app.appInfo.ignoreUpdates = false
-            app.uiIgnoreUpdates = false
-        }
-        exitMultiSelectAfterMenuAction()
-    }
-
-    /// Exiting multiselect flips this toolbar slot's content from a Menu to
-    /// a different view (spinner/SideStore/Help). Both ignore/unignore
-    /// actions above are triggered from inside that same Menu's own popover
-    /// — flipping the toolbar's branch synchronously, on the same run loop
-    /// turn as the tap, races the popover's own dismissal animation on iPad
-    /// and is what was making the button vanish after being pressed. Giving
-    /// the popover a moment to fully close first avoids that race.
-    private func exitMultiSelectAfterMenuAction() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            withAnimation {
-                self.selectedAppsForDeletion.removeAll()
-                self.isMultiSelectMode = false
-            }
-            self.sharedModel.isMultiSelectMode = false
-        }
-    }
-    
 }
 
 extension View {

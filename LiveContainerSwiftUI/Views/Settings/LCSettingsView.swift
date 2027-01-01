@@ -70,6 +70,7 @@ struct LCSettingsView: View {
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = false
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
+    @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) var iconColumns = LCAppGridLayout.defaultColumns
     @AppStorage("LCAppListLayout", store: LCUtils.appGroupUserDefault) var appListInterfaceStyle: LCAppListInterfaceStyle = .grid
@@ -296,6 +297,16 @@ struct LCSettingsView: View {
                     Text("lc.common.miscellaneous".loc)
                 } footer: {
                     Text("lc.settings.silentSwitchAppDesc".loc)
+                }
+
+                if sharedModel.isHiddenAppUnlocked {
+                    Section {
+                        Toggle(isOn: $strictHiding) {
+                            Text("lc.settings.strictHiding".loc)
+                        }
+                    } footer: {
+                        Text("lc.settings.strictHidingDesc".loc)
+                    }
                 }
 
                 Section {

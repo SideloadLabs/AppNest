@@ -269,7 +269,7 @@ struct LCWebView: View {
             return
         }
         
-        if sharedModel.isHiddenAppUnlocked {
+        if sharedModel.isHiddenAppUnlocked || !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
             appListsToConsider.append(sharedModel.hiddenApps)
         }
         appLoop:
@@ -321,7 +321,7 @@ struct LCWebView: View {
         for app in sharedModel.apps {
             bundleIDToAppDict[app.appInfo.bundleIdentifier()!] = app
         }
-        if sharedModel.isHiddenAppUnlocked {
+        if sharedModel.isHiddenAppUnlocked || !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
             for app in sharedModel.hiddenApps {
                 bundleIDToAppDict[app.appInfo.bundleIdentifier()!] = app
             }

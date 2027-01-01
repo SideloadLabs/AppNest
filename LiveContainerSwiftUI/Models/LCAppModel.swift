@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 protocol LCAppModelDelegate {
+    func appDidLaunch()
     func closeNavigationView()
     func appLaunchAvailabilityDidChange()
     func jitLaunch(appName: String, classicMode: UInt) async
@@ -1560,6 +1561,7 @@ class LCAppModel: NSObject, ObservableObject, @unchecked Sendable {
             appInfo.lastLaunched = Date()
             await MainActor.run {
                 isAppRunning = false
+                delegate?.appDidLaunch()
             }
         } catch {
             // Ensure the running flag is cleared *before* control returns to the caller, so a retry right after a

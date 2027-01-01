@@ -409,6 +409,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
         self.view.hidden = YES;
         self.view.transform = CGAffineTransformIdentity;
         [self.view.superview sendSubviewToBack:self.view];
+        [MultitaskDockManager.shared refreshStatusBar];
     }];
 }
 
@@ -446,6 +447,8 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
                 [self updateWindowedFrameWithSettings:settings];
             }];
         } completion:^(BOOL finished) {
+            self.isMaximized = NO;
+            [MultitaskDockManager.shared refreshStatusBar];
             UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
             UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];
@@ -783,7 +786,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
     BOOL bottomWindowBar = (toolbarMode == 1);
     BOOL overlayEnabled = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskOverlayMode"];
     BOOL overlayMode = overlayEnabled && self.isMaximized && toolbarMode != 2;
-    BOOL forceHideInMaximized = (MultitaskDockManager.shared.isCollapsed && _isMaximized && !_isAppTerminated);
+    BOOL forceHideInMaximized = (MultitaskDockManager.shared.hidesWindowBar && _isMaximized && !_isAppTerminated);
     BOOL hideWindowBar = (toolbarMode == 2) || (!overlayMode && forceHideInMaximized);
     BOOL wasOverlay = self.navBarIsOverlay;
 
@@ -795,6 +798,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
                       || (!overlayMode && self.lastConstraintHideBar != hideWindowBar);
     if(!configChanged) {
         [self animateNavigationBarHidden:(overlayMode ? forceHideInMaximized : hideWindowBar) bottomBar:bottomWindowBar];
+        [MultitaskDockManager.shared refreshStatusBar];
         return;
     }
 
@@ -904,6 +908,7 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 
         [self.view layoutIfNeeded];
     }];
+    [MultitaskDockManager.shared refreshStatusBar];
 }
 
 
@@ -972,7 +977,9 @@ static UIInterfaceOrientation LCCurrentInterfaceOrientation(void) {
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, [self updateMaximizedSafeAreaWithSettings:settings]);
-    self.view.frame = maxFrame;
+    // Not the frame: while the window is scaled by an animation, that would resize the app by the inverse of the scale
+    self.view.bounds = CGRectMake(0, 0, maxFrame.size.width, maxFrame.size.height);
+    self.view.center = CGPointMake(CGRectGetMidX(maxFrame), CGRectGetMidY(maxFrame));
 }
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     
