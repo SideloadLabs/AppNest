@@ -149,6 +149,17 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     private func animateSelection(from previous: Set<LCAppModel>?) {
         guard previous != selection, collection.window != nil else { return }
         collection.layoutIfNeeded()
+        if layout == .list && (previous == nil) != (selection == nil) {
+            let entering = selection != nil
+            // on the next turn, after every update triggered by this mode change has run
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.collection.layoutIfNeeded()
+                for case let cell as LCAppListCell in self.collection.visibleCells {
+                    cell.slideContent(entering: entering)
+                }
+            }
+        }
         for case let cell as LCSelectableCell in collection.visibleCells {
             guard let indexPath = collection.indexPath(for: cell), let model = model(at: indexPath) else { continue }
             let before = previous.map { $0.contains(model) }

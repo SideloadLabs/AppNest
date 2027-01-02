@@ -128,7 +128,7 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
         onLaunch = nil
         onUpdate = nil
         selectionMark.layer.removeAllAnimations()
-        row.layer.removeAllAnimations()
+        row.arrangedSubviews.forEach { $0.layer.removeAllAnimations() }
         layer.removeAllAnimations()
         onOpenSettings = nil
         icon.imageView.image = nil
@@ -227,26 +227,21 @@ final class LCAppListCell: UICollectionViewListCell, UIGestureRecognizerDelegate
 
     func animateSelection(from previous: Bool?, to selected: Bool?) {
         selectionMark.animate(from: previous, to: selected)
-        // Slide the row aside for the circle, or back. Core Animation only, like the circle:
-        // UIView animations are lost when the change arrives during a SwiftUI update.
-        guard (previous == nil) != (selected == nil), !UIAccessibility.isReduceMotionEnabled else { return }
+    }
+
+    // The row has already moved (leading inset 10 <-> 40). Start the icon and the text
+    // where they were and let them travel to their new place.
+    func slideContent(entering: Bool) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
         contentView.layoutIfNeeded()
-        let slide = CASpringAnimation(keyPath: "transform.translation.x")
-        // start where the row was before its leading inset changed (10 <-> 40)
-        slide.fromValue = selected != nil ? -30 : 30
-        slide.toValue = 0
-        slide.damping = 22
-        slide.stiffness = 220
-        slide.duration = slide.settlingDuration
-        row.layer.add(slide, forKey: "LCSelectionSlide")
-        if selected == nil {
-            for button in [launch, updateButton] {
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0
-                fade.toValue = 1
-                fade.duration = 0.35
-                button.layer.add(fade, forKey: "LCSelectionFade")
-            }
+        for view in row.arrangedSubviews.prefix(2) {
+            let slide = CABasicAnimation(keyPath: "position.x")
+            slide.isAdditive = true
+            slide.fromValue = entering ? -30 : 30
+            slide.toValue = 0
+            slide.duration = 0.35
+            slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            view.layer.add(slide, forKey: "LCSelectionSlide")
         }
     }
 }
